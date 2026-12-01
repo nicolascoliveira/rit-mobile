@@ -590,19 +590,19 @@ export default function WorkoutBuilderModal({
       }
       subtitle="Conectado ao catálogo oficial Rit (5.632 exercícios com animações e progressão automática)"
       footer={
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, width: '100%' }}>
+        <div className="b2b-builder-foot">
           {mode === 'prescribe' && student?.id ? (
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 14, color: 'var(--label)' }}>
+            <label className="b2b-builder-foot-check">
               <input
                 type="checkbox"
                 checked={archivePrevious}
                 onChange={e => setArchivePrevious(e.target.checked)}
-                style={{ width: 17, height: 17, accentColor: 'var(--acc)' }}
+                style={{ width: 17, height: 17, flexShrink: 0, marginTop: 2, accentColor: 'var(--acc)' }}
               />
-              Arquivar fichas anteriores no histórico antes de salvar
+              <span>Arquivar fichas anteriores no histórico antes de salvar</span>
             </label>
           ) : <span />}
-          <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+          <div className="b2b-builder-foot-actions">
             <Button variant="ghost" onClick={onClose}>Cancelar</Button>
             <Button variant="primary" icon="check" onClick={handleSave} disabled={saving}>
               {saveLabel}

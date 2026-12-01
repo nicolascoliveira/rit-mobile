@@ -1078,15 +1078,21 @@ textarea.field {
   padding: 18px 22px;
   border-bottom: var(--hair) solid var(--sep);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.b2b-modal-head > div {
+  flex: 1;
+  min-width: 0;
 }
 
 .b2b-modal-head h3 {
   margin: 0;
   font-size: 18px;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .b2b-modal-body {
@@ -1105,9 +1111,44 @@ textarea.field {
   background: var(--bg-el);
 }
 
+.b2b-builder-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.b2b-builder-foot-check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--label);
+  min-width: 0;
+}
+
+.b2b-builder-foot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
 .b2b-icon-btn {
   width: 34px;
   height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  flex-shrink: 0;
   border-radius: 50%;
   border: none;
   background: var(--surface-2);
@@ -1733,7 +1774,34 @@ textarea.field {
   }
 
   .b2b-modal-foot .btn {
-    flex: 1 1 140px;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.25;
+  }
+
+  .b2b-builder-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .b2b-builder-foot-actions {
+    width: 100%;
+    margin-left: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .b2b-builder-foot-actions .btn.ghost {
+    flex: 0 1 auto;
+  }
+
+  .b2b-builder-foot-actions .btn.primary {
+    flex: 1 1 200px;
   }
 }
 
