@@ -1055,6 +1055,8 @@ paths:
                 password: { type: string, minLength: 10, maxLength: 256 }
                 code: { type: string, description: Invite code (INVITE_ONLY only). }
                 email: { type: string, maxLength: 254, description: Optional sign-in e-mail. }
+                termsAccepted: { type: boolean, description: Explicit LGPD terms acceptance. }
+                requireTerms: { type: boolean, description: Enforce explicit LGPD terms acceptance. }
             example: { name: "Ada", password: "correct horse battery staple", code: "3F9C21A07B54D688" }
       responses:
         '200':
@@ -1073,7 +1075,8 @@ paths:
           description: >-
             The password breaks the policy with `too-short` (under 10 characters), `too-long`
             (over 256) or `too-common`; a field is `missing`; `email-invalid` (the `email`
-            given is not an e-mail address); or `phone-invalid` (invalid or missing phone number).
+            given is not an e-mail address); `phone-invalid` (invalid or missing phone number);
+            or `terms-acceptance-required` (LGPD terms rejected or missing when required).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

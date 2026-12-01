@@ -14,6 +14,27 @@ import { sealTenantSecret, openTenantSecret } from './migrate-security.js';
 
 const SLUG_RE = /^[a-z0-9_-]{2,50}$/;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const TENANT_ACCESS_CACHE_TTL_MS = 5000;
+const tenantAccessCache = new Map(); // `${resolvedDir}::${tenantId}` -> { expiresAt, summary }
+
+function tenantAccessCacheKey(baseDataDir, tenantId) {
+  return `${path.resolve(String(baseDataDir || ''))}::${sanitizeTenantId(tenantId)}`;
+}
+
+/**
+ * Invalida o cache em memória de `getTenantAccessState` para um tenant ou para todo o diretório.
+ */
+export function invalidateTenantAccessCache(baseDataDir, tenantId = null) {
+  const dirKey = path.resolve(String(baseDataDir || ''));
+  if (tenantId) {
+    tenantAccessCache.delete(`${dirKey}::${sanitizeTenantId(tenantId)}`);
+    return;
+  }
+  const prefix = `${dirKey}::`;
+  for (const k of tenantAccessCache.keys()) {
+    if (k.startsWith(prefix)) tenantAccessCache.delete(k);
+  }
+}
 
 export class DomainError extends Error {
   constructor(httpStatus, message, code = null) {
@@ -317,6 +338,7 @@ function readInvoicesFromInst(inst, tenantId) {
 }
 
 function syncSaasMirrorInTx(inst, metaOverride = null) {
+  if (inst?.baseDir) invalidateTenantAccessCache(inst.baseDir);
   const now = Date.now();
   const prevMeta = getSaasMetaFromInst(inst);
   const meta = {
@@ -464,6 +486,11 @@ function buildTenantRecordDto(cleanId, entry, brandingRaw, plans) {
     status: entry?.status || 'active',
     trialEndsAt: entry?.trialEndsAt || null,
     nextBillingAt: entry?.nextBillingAt || null,
+    billingMethod: entry?.billingMethod || (entry?.mpPreapprovalId ? 'mp_subscription' : 'pix_manual'),
+    mpPreapprovalId: entry?.mpPreapprovalId || null,
+    cancelAtPeriodEnd: Boolean(entry?.cancelAtPeriodEnd),
+    canceledAt: entry?.canceledAt || null,
+    cancelReason: entry?.cancelReason || '',
     createdAt: entry?.createdAt || new Date().toISOString(),
     updatedAt: entry?.updatedAt || null,
     notes: entry?.notes || '',
@@ -844,34 +871,181 @@ export function resolveTenantEvolutionSettings(baseDataDir, tenantId) {
   };
 }
 
+function readTenantAccessSummary(baseDataDir, cleanId) {
+  const key = tenantAccessCacheKey(baseDataDir, cleanId);
+  const now = Date.now();
+  const cached = tenantAccessCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.summary;
+  }
+
+  let summary = null;
+  try {
+    const inst = getSqliteInstance(baseDataDir);
+    backfillRelationalTables(inst);
+    const row = inst.stmts.getTenantAccessRow.get(cleanId);
+    if (row) {
+      let parsed = null;
+      try { parsed = row.data ? JSON.parse(row.data) : null; } catch { parsed = null; }
+      summary = {
+        id: row.id || cleanId,
+        planId: row.plan_id || parsed?.planId || 'pro',
+        status: row.status || parsed?.status || 'active',
+        trialEndsAt: parsed?.trialEndsAt || null,
+        nextBillingAt: parsed?.nextBillingAt || null,
+        billingMethod: parsed?.billingMethod || (parsed?.mpPreapprovalId ? 'mp_subscription' : 'pix_manual'),
+        cancelAtPeriodEnd: Boolean(parsed?.cancelAtPeriodEnd)
+      };
+    }
+  } catch {
+    const t = getTenant(baseDataDir, cleanId);
+    if (t) {
+      summary = {
+        id: t.id,
+        planId: t.planId || 'pro',
+        status: t.status || 'active',
+        trialEndsAt: t.trialEndsAt || null,
+        nextBillingAt: t.nextBillingAt || null,
+        billingMethod: t.billingMethod || (t.mpPreapprovalId ? 'mp_subscription' : 'pix_manual'),
+        cancelAtPeriodEnd: Boolean(t.cancelAtPeriodEnd)
+      };
+    }
+  }
+
+  tenantAccessCache.set(key, {
+    expiresAt: now + TENANT_ACCESS_CACHE_TTL_MS,
+    summary
+  });
+  return summary;
+}
+
 export function getTenantAccessState(baseDataDir, tenantId, nowMs = Date.now()) {
   const cleanId = sanitizeTenantId(tenantId);
   if (!cleanId || cleanId === 'default') {
-    return { blocked: false, billingOnly: false, reason: null, status: 'active' };
+    return {
+      blocked: false,
+      readOnly: false,
+      billingOnly: false,
+      allowBillingOnly: false,
+      reason: null,
+      accessStage: 'active',
+      daysOverdue: 0,
+      status: 'active'
+    };
   }
-  const t = getTenant(baseDataDir, cleanId);
+  const t = readTenantAccessSummary(baseDataDir, cleanId);
   if (!t) {
-    return { blocked: false, billingOnly: false, reason: null, status: 'active' };
+    return {
+      blocked: false,
+      readOnly: false,
+      billingOnly: false,
+      allowBillingOnly: false,
+      reason: null,
+      accessStage: 'active',
+      daysOverdue: 0,
+      status: 'active'
+    };
   }
+  const nextBillingMs = t.nextBillingAt ? Date.parse(t.nextBillingAt) : NaN;
+  const computedDaysOverdue = (Number.isFinite(nextBillingMs) && nowMs > nextBillingMs)
+    ? Math.max(1, Math.floor((nowMs - nextBillingMs) / 86400000))
+    : 0;
+
   if (t.status === 'suspended') {
-    return { blocked: true, billingOnly: false, reason: 'suspended', status: 'suspended', tenant: t };
+    return {
+      blocked: true,
+      readOnly: true,
+      billingOnly: false,
+      allowBillingOnly: false,
+      reason: 'suspended',
+      accessStage: 'hard_blocked',
+      daysOverdue: computedDaysOverdue,
+      status: 'suspended',
+      tenant: t
+    };
   }
   if (t.status === 'past_due') {
-    return { blocked: true, billingOnly: true, reason: 'past_due', status: 'past_due', tenant: t };
+    return {
+      blocked: true,
+      readOnly: true,
+      billingOnly: true,
+      allowBillingOnly: true,
+      reason: 'past_due',
+      accessStage: 'hard_blocked',
+      daysOverdue: computedDaysOverdue,
+      status: 'past_due',
+      tenant: t
+    };
   }
   if (t.status === 'trial') {
     const trialMs = t.trialEndsAt ? Date.parse(t.trialEndsAt) : NaN;
     if (Number.isFinite(trialMs) && trialMs <= nowMs) {
-      return { blocked: true, billingOnly: true, reason: 'trial_expired', status: 'trial', tenant: t };
+      const trialDaysOverdue = Math.max(1, Math.floor((nowMs - trialMs) / 86400000));
+      return {
+        blocked: true,
+        readOnly: true,
+        billingOnly: true,
+        allowBillingOnly: true,
+        reason: 'trial_expired',
+        accessStage: 'hard_blocked',
+        daysOverdue: trialDaysOverdue,
+        status: 'trial',
+        tenant: t
+      };
     }
   }
   if (t.status === 'active') {
-    const nextBillingMs = t.nextBillingAt ? Date.parse(t.nextBillingAt) : NaN;
-    if (Number.isFinite(nextBillingMs) && nextBillingMs <= nowMs) {
-      return { blocked: true, billingOnly: true, reason: 'past_due', status: 'past_due', tenant: t };
+    if (Number.isFinite(nextBillingMs) && nowMs > nextBillingMs) {
+      if (computedDaysOverdue <= 5) {
+        return {
+          blocked: false,
+          readOnly: false,
+          billingOnly: false,
+          allowBillingOnly: false,
+          reason: 'grace_period',
+          accessStage: 'grace_period',
+          daysOverdue: computedDaysOverdue,
+          status: 'active',
+          tenant: t
+        };
+      }
+      if (computedDaysOverdue <= 15) {
+        return {
+          blocked: false,
+          readOnly: true,
+          billingOnly: false,
+          allowBillingOnly: true,
+          reason: 'soft_locked',
+          accessStage: 'soft_locked',
+          daysOverdue: computedDaysOverdue,
+          status: 'active',
+          tenant: t
+        };
+      }
+      return {
+        blocked: true,
+        readOnly: true,
+        billingOnly: true,
+        allowBillingOnly: true,
+        reason: 'past_due',
+        accessStage: 'hard_blocked',
+        daysOverdue: computedDaysOverdue,
+        status: 'past_due',
+        tenant: t
+      };
     }
   }
-  return { blocked: false, billingOnly: false, reason: null, status: t.status || 'active', tenant: t };
+  return {
+    blocked: false,
+    readOnly: false,
+    billingOnly: false,
+    allowBillingOnly: false,
+    reason: null,
+    accessStage: 'active',
+    daysOverdue: 0,
+    status: t.status || 'active',
+    tenant: t
+  };
 }
 
 export function isTenantSuspended(baseDataDir, tenantId, nowMs = Date.now()) {
@@ -983,6 +1157,11 @@ export function createTenant(baseDataDir, payload = {}) {
       status,
       trialEndsAt,
       nextBillingAt,
+      billingMethod: payload.billingMethod === 'mp_subscription' ? 'mp_subscription' : (payload.mpPreapprovalId ? 'mp_subscription' : 'pix_manual'),
+      ...(payload.mpPreapprovalId ? { mpPreapprovalId: String(payload.mpPreapprovalId) } : {}),
+      cancelAtPeriodEnd: Boolean(payload.cancelAtPeriodEnd),
+      ...(payload.canceledAt ? { canceledAt: payload.canceledAt } : {}),
+      ...(payload.cancelReason ? { cancelReason: String(payload.cancelReason) } : {}),
       createdAt: payload.createdAt || nowIso,
       updatedAt: nowIso,
       notes: String(payload.notes || '').trim(),
@@ -1098,6 +1277,13 @@ export function updateTenant(baseDataDir, tenantId, patch = {}) {
     }
     if (patch.trialEndsAt !== undefined) baseRecord.trialEndsAt = patch.trialEndsAt;
     if (patch.nextBillingAt !== undefined) baseRecord.nextBillingAt = patch.nextBillingAt;
+    if (patch.billingMethod === 'mp_subscription' || patch.billingMethod === 'pix_manual') {
+      baseRecord.billingMethod = patch.billingMethod;
+    }
+    if (patch.mpPreapprovalId !== undefined) baseRecord.mpPreapprovalId = patch.mpPreapprovalId ? String(patch.mpPreapprovalId) : null;
+    if (patch.cancelAtPeriodEnd !== undefined) baseRecord.cancelAtPeriodEnd = Boolean(patch.cancelAtPeriodEnd);
+    if (patch.canceledAt !== undefined) baseRecord.canceledAt = patch.canceledAt || null;
+    if (patch.cancelReason !== undefined) baseRecord.cancelReason = String(patch.cancelReason || '').slice(0, 300);
     if (patch.maxStudentsOverride !== undefined) {
       baseRecord.maxStudentsOverride = patch.maxStudentsOverride ? Math.floor(Number(patch.maxStudentsOverride)) : undefined;
     }
@@ -1592,6 +1778,7 @@ export function confirmTenantPayment(baseDataDir, tenantId, opts = {}) {
         ...(opts.method ? { method: String(opts.method).slice(0, 60) } : {}),
         ...(opts.note ? { note: String(opts.note).slice(0, 160) } : {}),
         ...(mpPid ? { mpPaymentId: mpPid } : {}),
+        ...(opts.mpPreapprovalId ? { mpPreapprovalId: String(opts.mpPreapprovalId) } : {}),
         ...(targetPlan ? { planId: targetPlan.id, planName: opts.planName || existing?.planName || targetPlan.name } : {}),
         cycle,
         amount,
@@ -1628,6 +1815,7 @@ export function confirmTenantPayment(baseDataDir, tenantId, opts = {}) {
         planId: targetPlan?.id || t.planId || null,
         planName: opts.planName || targetPlan?.name || null,
         mpPaymentId: mpPid,
+        ...(opts.mpPreapprovalId ? { mpPreapprovalId: String(opts.mpPreapprovalId) } : {}),
         qrCode: null,
         qrCodeBase64: null,
         ticketUrl: null,
@@ -1669,6 +1857,15 @@ export function confirmTenantPayment(baseDataDir, tenantId, opts = {}) {
         : now;
       t.nextBillingAt = new Date(baseDate + daysToAdd * 86400000).toISOString();
       t.status = 'active';
+      t.billingMethod = opts.billingMethod || (opts.mpPreapprovalId ? 'mp_subscription' : 'pix_manual');
+      if (opts.mpPreapprovalId) {
+        t.mpPreapprovalId = String(opts.mpPreapprovalId);
+      }
+      if (opts.clearCancel !== false) {
+        t.cancelAtPeriodEnd = false;
+        t.canceledAt = null;
+        t.cancelReason = '';
+      }
       if (targetPlan) {
         t.planId = targetPlan.id;
         t.accountType = isPersonalPlan(targetPlan) ? 'personal' : 'gym';
@@ -1788,7 +1985,9 @@ export function applyGatewayPaymentUpdate(baseDataDir, tenantId, mpData, opts = 
       mpPaymentId: mpPid || undefined,
       amount: paidAmt,
       paidAt: mpData.date_approved || new Date().toISOString(),
-      method: 'PIX (Mercado Pago)',
+      method: opts.method || 'PIX (Mercado Pago)',
+      billingMethod: opts.billingMethod || 'pix_manual',
+      ...(opts.mpPreapprovalId ? { mpPreapprovalId: opts.mpPreapprovalId } : {}),
       cycle,
       planId: targetPlan?.id,
       planName: targetPlan?.name,
@@ -1881,6 +2080,187 @@ export function applyGatewayPaymentUpdate(baseDataDir, tenantId, mpData, opts = 
   }
 
   return { outcome: status || 'received', updated: false };
+}
+
+/**
+ * Localiza o tenantId associado a um `mpPreapprovalId` no SQLite.
+ */
+export function findTenantByPreapprovalId(baseDataDir, preapprovalId) {
+  const cleanPreId = String(preapprovalId || '').trim();
+  if (!cleanPreId) return null;
+  const inst = getSqliteInstance(baseDataDir);
+  backfillRelationalTables(inst);
+  for (const row of inst.stmts.getAllTenants.all()) {
+    try {
+      const parsed = JSON.parse(row.data);
+      if (parsed?.mpPreapprovalId === cleanPreId) {
+        return row.id;
+      }
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+/**
+ * Reconcilia de forma idempotente eventos `subscription_preapproval` / `preapproval` do Mercado Pago.
+ */
+export function applyGatewaySubscriptionUpdate(baseDataDir, tenantId, preapprovalData, opts = {}) {
+  const cleanId = sanitizeTenantId(tenantId);
+  if (!cleanId || cleanId === 'default' || !preapprovalData) {
+    return { outcome: 'ignored', reason: 'invalid_input' };
+  }
+  const tenant = getTenant(baseDataDir, cleanId);
+  if (!tenant) {
+    return { outcome: 'ignored', reason: 'tenant_not_found' };
+  }
+
+  const preId = String(preapprovalData.id || opts.preapprovalId || '').trim();
+  const status = String(preapprovalData.status || '').toLowerCase();
+
+  if (status === 'authorized' || status === 'active') {
+    const freqType = preapprovalData?.auto_recurring?.frequency_type === 'years' ? 'years' : 'months';
+    const cycle = opts.cycle || (freqType === 'years' ? 'annual' : 'monthly');
+    const plans = listSaasPlans(baseDataDir);
+    const resolvedPlanId = opts.planId || tenant.planId;
+    const targetPlan = (resolvedPlanId && plans.find(p => p.id === resolvedPlanId))
+      || plans.find(p => p.id === tenant.planId)
+      || plans[0];
+    const expectedAmount = Number(
+      cycle === 'annual'
+        ? (targetPlan?.priceAnnualMonthly || targetPlan?.priceMonthly || 0) * 12
+        : (targetPlan?.priceMonthly || 0)
+    );
+    const rawAmt = preapprovalData?.auto_recurring?.transaction_amount;
+    const paidAmt = rawAmt !== undefined && rawAmt !== null ? Number(rawAmt) : expectedAmount;
+
+    if (!Number.isFinite(paidAmt) || paidAmt <= 0) {
+      return { outcome: 'amount_mismatch', amountMismatch: true, paidAmt: Number.isFinite(paidAmt) ? paidAmt : 0, expectedAmount };
+    }
+    const paidCents = Math.round(paidAmt * 100);
+    const expectedCents = Math.round((Number.isFinite(expectedAmount) ? expectedAmount : 0) * 100);
+    if (expectedCents > 0 && paidCents + 5 < expectedCents) {
+      return { outcome: 'amount_mismatch', amountMismatch: true, paidAmt, expectedAmount };
+    }
+
+    const nowMs = Date.now();
+    const recentSubInv = (tenant.invoices || []).find(inv => {
+      if (!inv || inv.status !== 'paid') return false;
+      const matchesPre = (preId && inv.mpPreapprovalId === preId) || (preId && inv.mpPaymentId === `mp_pre_init_${preId}`);
+      if (!matchesPre) return false;
+      const ts = Date.parse(inv.paidAt || inv.createdAt || '');
+      return Number.isFinite(ts) && (nowMs - ts) < 15 * 86400000;
+    });
+
+    if (recentSubInv) {
+      const updatedTenant = updateTenant(baseDataDir, cleanId, {
+        billingMethod: 'mp_subscription',
+        mpPreapprovalId: preId || tenant.mpPreapprovalId,
+        cancelAtPeriodEnd: false,
+        canceledAt: null,
+        cancelReason: ''
+      });
+      return { outcome: 'approved', alreadyPaid: true, updated: false, invoice: recentSubInv, tenant: updatedTenant };
+    }
+
+    const resConfirm = confirmTenantPayment(baseDataDir, cleanId, {
+      mpPaymentId: preId ? `mp_pre_init_${preId}` : undefined,
+      mpPreapprovalId: preId || undefined,
+      billingMethod: 'mp_subscription',
+      amount: paidAmt,
+      paidAt: preapprovalData.date_created || new Date().toISOString(),
+      method: 'Assinatura Recorrente (Mercado Pago)',
+      cycle,
+      planId: targetPlan?.id,
+      planName: targetPlan?.name,
+      note: `Assinatura Recorrente ${cycle === 'annual' ? 'Anual' : 'Mensal'} - ${targetPlan?.name || 'Plano'}`
+    });
+    return { outcome: 'approved', ...resConfirm };
+  }
+
+  if (status === 'cancelled') {
+    const updatedTenant = updateTenant(baseDataDir, cleanId, {
+      cancelAtPeriodEnd: true,
+      canceledAt: preapprovalData.last_modified || new Date().toISOString()
+    });
+    return { outcome: 'cancelled', updated: true, tenant: updatedTenant };
+  }
+
+  return { outcome: status || 'received', updated: false };
+}
+
+/**
+ * Reconcilia eventos `subscription_authorized_payment` de cobrança recorrente no Mercado Pago.
+ */
+export function applyGatewayAuthorizedPaymentUpdate(baseDataDir, tenantId, authData, opts = {}) {
+  const cleanId = sanitizeTenantId(tenantId);
+  if (!cleanId || cleanId === 'default' || !authData) {
+    return { outcome: 'ignored', reason: 'invalid_input' };
+  }
+  const tenant = getTenant(baseDataDir, cleanId);
+  if (!tenant) {
+    return { outcome: 'ignored', reason: 'tenant_not_found' };
+  }
+
+  const rawStatus = String(authData.status || '').toLowerCase();
+  const innerStatus = String(authData.payment?.status || '').toLowerCase();
+  const isApproved = rawStatus === 'processed' || rawStatus === 'authorized' || rawStatus === 'approved' || innerStatus === 'approved';
+  if (!isApproved) {
+    return { outcome: rawStatus || innerStatus || 'received', updated: false };
+  }
+
+  const preId = String(authData.preapproval_id || opts.preapprovalId || tenant.mpPreapprovalId || '').trim();
+  const rawPayId = String(authData.payment?.id || authData.id || opts.authorizedPaymentId || '').trim();
+  const mpPid = rawPayId ? (rawPayId.startsWith('mp_') ? rawPayId : `mp_subpay_${rawPayId}`) : null;
+
+  const plans = listSaasPlans(baseDataDir);
+  const resolvedPlanId = opts.planId || tenant.planId;
+  const targetPlan = (resolvedPlanId && plans.find(p => p.id === resolvedPlanId))
+    || plans.find(p => p.id === tenant.planId)
+    || plans[0];
+  const cycle = opts.cycle === 'annual' ? 'annual' : 'monthly';
+  const expectedAmount = Number(
+    cycle === 'annual'
+      ? (targetPlan?.priceAnnualMonthly || targetPlan?.priceMonthly || 0) * 12
+      : (targetPlan?.priceMonthly || 0)
+  );
+  const paidAmt = Number(authData.transaction_amount ?? authData.payment?.transaction_amount ?? expectedAmount);
+
+  if (!Number.isFinite(paidAmt) || paidAmt <= 0) {
+    return { outcome: 'amount_mismatch', amountMismatch: true, paidAmt: Number.isFinite(paidAmt) ? paidAmt : 0, expectedAmount };
+  }
+  const paidCents = Math.round(paidAmt * 100);
+  const expectedCents = Math.round((Number.isFinite(expectedAmount) ? expectedAmount : 0) * 100);
+  if (expectedCents > 0 && paidCents + 5 < expectedCents) {
+    return { outcome: 'amount_mismatch', amountMismatch: true, paidAmt, expectedAmount };
+  }
+
+  // Se o evento `subscription_preapproval` acabou de creditar o ciclo inicial (< 12h), não duplica a vigência
+  if (preId) {
+    const nowMs = Date.now();
+    const initInv = (tenant.invoices || []).find(inv => {
+      if (!inv || inv.status !== 'paid') return false;
+      if (inv.mpPaymentId !== `mp_pre_init_${preId}`) return false;
+      const ts = Date.parse(inv.paidAt || inv.createdAt || '');
+      return Number.isFinite(ts) && (nowMs - ts) < 12 * 3600 * 1000;
+    });
+    if (initInv) {
+      return { outcome: 'approved', alreadyPaid: true, updated: false, invoice: initInv, tenant };
+    }
+  }
+
+  const resConfirm = confirmTenantPayment(baseDataDir, cleanId, {
+    mpPaymentId: mpPid || undefined,
+    mpPreapprovalId: preId || undefined,
+    billingMethod: 'mp_subscription',
+    amount: paidAmt,
+    paidAt: authData.debit_date || authData.date_created || new Date().toISOString(),
+    method: 'Assinatura Recorrente (Mercado Pago)',
+    cycle,
+    planId: targetPlan?.id,
+    planName: targetPlan?.name,
+    note: `Renovação Recorrente ${cycle === 'annual' ? 'Anual' : 'Mensal'} - ${targetPlan?.name || 'Plano'}`
+  });
+  return { outcome: 'approved', ...resConfirm };
 }
 
 /**

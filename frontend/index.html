@@ -42,7 +42,12 @@
     }
     window.addEventListener('error', function (e) {
       var t = e && e.target;
-      if (t && t.tagName === 'SCRIPT') return fail('O Rit não pôde iniciar neste navegador.', 'Falha ao carregar ' + (t.src || 'script'));
+      if (t && t.tagName === 'SCRIPT') {
+        if (!t.src || t.src.startsWith(window.location.origin)) {
+          return fail('O Rit não pôde iniciar neste navegador.', 'Falha ao carregar ' + (t.src || 'script'));
+        }
+        return;
+      }
       if (!e || !e.message) return;
       last = e.message + (e.filename ? ' at ' + e.filename.split('/').pop() + ':' + e.lineno : '');
       if (/SyntaxError|Unexpected|Invalid regular expression/i.test(e.message)) fail('O Rit não pôde iniciar neste navegador.', last);

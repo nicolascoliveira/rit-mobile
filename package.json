@@ -1,7 +1,9 @@
 {
   "scripts": {
     "test:rspec": "npm --prefix api run test:rspec",
-    "test:critical": "npm --prefix api run test:critical"
+    "test:critical": "npm --prefix api run test:critical",
+    "dev:local": "powershell -ExecutionPolicy Bypass -File ./start.ps1",
+    "verify:local": "powershell -ExecutionPolicy Bypass -File ./scripts/verify-local.ps1"
   },
   "devDependencies": {
     "js-yaml": "^4.1.0"

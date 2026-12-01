@@ -23,7 +23,8 @@ export default function BatchImportModal({
   const tooManyRows = previewRows.length > MAX_STUDENT_IMPORT_ROWS;
 
   const handleFile = async e => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input?.files?.[0];
     if (!file) return;
     try {
       const txt = await file.text();
@@ -31,7 +32,25 @@ export default function BatchImportModal({
       setResult(null);
     } catch {
       toast('Não foi possível ler o arquivo selecionado.');
+    } finally {
+      if (input) input.value = '';
     }
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const csvContent =
+      '\uFEFFNome;WhatsApp;E-mail;Objetivo\r\n' +
+      'Ana Paula;11999990001;ana@exemplo.com;Hipertrofia\r\n' +
+      'Bruno Silva;11999990002;bruno@exemplo.com;Emagrecimento\r\n';
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'modelo-alunos-rit.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleSubmit = async () => {
@@ -83,11 +102,22 @@ export default function BatchImportModal({
     >
       <div style={{ display: 'grid', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <label className="btn secondary sm" style={{ cursor: 'pointer', fontSize: 14 }}>
-            <Icon name="upload" size={16} />
-            Carregar arquivo .CSV ou .TXT
-            <input type="file" accept=".csv,.txt,text/csv,text/plain" onChange={handleFile} style={{ display: 'none' }} />
-          </label>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <label className="btn secondary sm" style={{ cursor: 'pointer', fontSize: 14 }}>
+              <Icon name="upload" size={16} />
+              Carregar arquivo .CSV ou .TXT
+              <input type="file" accept=".csv,.txt,text/csv,text/plain" onChange={handleFile} style={{ display: 'none' }} />
+            </label>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={handleDownloadSampleCsv}
+              style={{ fontSize: 14 }}
+              title="Baixar planilha modelo (.csv) pronta para Excel ou Google Planilhas"
+            >
+              Baixar modelo .CSV
+            </button>
+          </div>
           <span style={{ fontSize: 14, color: 'var(--label-3)' }}>
             Ordem: Nome, WhatsApp, E-mail, Objetivo (separados por vírgula ou ponto e vírgula)
           </span>

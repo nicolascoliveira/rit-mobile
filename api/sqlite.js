@@ -260,6 +260,18 @@ export function getSqliteInstance(dirOrTenantDir) {
     CREATE INDEX IF NOT EXISTS idx_api_idem_expires
       ON api_idempotency_keys(expires_at);
 
+    CREATE TABLE IF NOT EXISTS billing_dunning_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL,
+      reference_date TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      channel TEXT NOT NULL DEFAULT 'email',
+      sent_at INTEGER NOT NULL,
+      UNIQUE(tenant_id, reference_date, stage)
+    );
+    CREATE INDEX IF NOT EXISTS idx_billing_dunning_tenant
+      ON billing_dunning_log(tenant_id, sent_at DESC);
+
     CREATE TABLE IF NOT EXISTS tenant_exercise_overrides (
       tenant_id TEXT NOT NULL,
       exercise_id TEXT NOT NULL,
@@ -579,6 +591,7 @@ export function getSqliteInstance(dirOrTenantDir) {
     `),
     deleteWatchBox: db.prepare('DELETE FROM watch_boxes WHERE user_id = ?'),
     getTenantRow: db.prepare('SELECT id, plan_id, status, data, branding, templates, updated_at FROM tenants WHERE id = ?'),
+    getTenantAccessRow: db.prepare('SELECT id, plan_id, status, data FROM tenants WHERE id = ?'),
     getAllTenants: db.prepare('SELECT id, plan_id, status, data, branding, templates, updated_at FROM tenants'),
     upsertTenantRow: db.prepare(`
       INSERT INTO tenants (id, plan_id, status, data, branding, templates, updated_at)
@@ -685,6 +698,23 @@ export function getSqliteInstance(dirOrTenantDir) {
     `),
     deleteApiIdempotencyKey: db.prepare('DELETE FROM api_idempotency_keys WHERE scope_key = ?'),
     pruneExpiredApiIdempotency: db.prepare('DELETE FROM api_idempotency_keys WHERE expires_at < ?'),
+    insertBillingDunningIgnore: db.prepare(`
+      INSERT OR IGNORE INTO billing_dunning_log (tenant_id, reference_date, stage, channel, sent_at)
+      VALUES (?, ?, ?, ?, ?)
+    `),
+    getBillingDunningForTenant: db.prepare(`
+      SELECT * FROM billing_dunning_log WHERE tenant_id = ? ORDER BY sent_at DESC LIMIT ?
+    `),
+    getPendingPixInvoicesForReconcile: db.prepare(`
+      SELECT * FROM saas_invoices
+      WHERE status = 'pending'
+        AND mp_payment_id IS NOT NULL
+        AND mp_payment_id != ''
+        AND mp_payment_id NOT LIKE 'mp_sim_%'
+        AND created_at >= ?
+      ORDER BY created_at DESC
+      LIMIT ?
+    `),
     listTenantExerciseOverrides: db.prepare(`
       SELECT exercise_id, media_json, url, note, updated_by, updated_at
       FROM tenant_exercise_overrides
@@ -1073,7 +1103,7 @@ function normalizeTenantCol(tenantId) {
  * Mantém compatibilidade com scripts ou testes legados que escrevam direto em `kv_store`.
  */
 export function backfillRelationalTables(instance) {
-  if (!instance) return;
+  if (!instance || instance._backfillDone) return;
   const { db, stmts } = instance;
 
   runInTransaction(instance, () => {
@@ -1230,6 +1260,7 @@ export function backfillRelationalTables(instance) {
       } catch { /* ignore */ }
     }
   });
+  instance._backfillDone = true;
 }
 
 /* ==================== CORE DB (users, creds, subs, invites, links) ==================== */
@@ -1297,9 +1328,20 @@ export function loadCoreDbFromSqlite(dataDir) {
   };
 }
 
+function isTestRuntime() {
+  return process.env.NODE_ENV === 'test' || (!process.env.NODE_ENV && Boolean(process.env.NODE_TEST_CONTEXT));
+}
+
 function writeDbMirrorSync(inst, dbObj) {
-  if (!dbObj) {
-    try { inst.stmts.setKv.run('db_json_mirror_sha', 'SQLITE_AHEAD', Date.now()); } catch { /* ignore */ }
+  const shouldMirrorJson = process.env.SQLITE_JSON_MIRROR === '1'
+    || (isTestRuntime() && process.env.SQLITE_JSON_MIRROR !== '0');
+  if (!shouldMirrorJson || !dbObj) {
+    try {
+      if (inst.cache?.mirrorSha !== 'SQLITE_AHEAD') {
+        inst.stmts.setKv.run('db_json_mirror_sha', 'SQLITE_AHEAD', Date.now());
+        if (inst.cache) inst.cache.mirrorSha = 'SQLITE_AHEAD';
+      }
+    } catch { /* ignore */ }
     return;
   }
   const mirrorPath = path.join(inst.baseDir, 'db.json');
@@ -1310,6 +1352,7 @@ function writeDbMirrorSync(inst, dbObj) {
     fs.writeFileSync(mirrorPath, raw, { mode: 0o600 });
     const rawSha = crypto.createHash('sha256').update(raw).digest('hex');
     inst.stmts.setKv.run('db_json_mirror_sha', rawSha, Date.now());
+    if (inst.cache) inst.cache.mirrorSha = rawSha;
     fs.chmodSync(bakPath, 0o600);
     fs.chmodSync(mirrorPath, 0o600);
   } catch { /* host filesystem may deny chmod */ }
@@ -1695,75 +1738,101 @@ export function getSqliteKv(dirOrTenantDir, key, fallback = null) {
 
 export function setSqliteKv(dirOrTenantDir, key, value) {
   const inst = getSqliteInstance(dirOrTenantDir);
-  inst.stmts.setKv.run(String(key), JSON.stringify(value), Date.now());
+  const k = String(key);
+  inst.stmts.setKv.run(k, JSON.stringify(value), Date.now());
+  if (k === 'saas_store' || k === 'whatsapp_outbox' || k.startsWith('templates:')) {
+    inst._backfillDone = false;
+  }
   return value;
 }
 
 /* ==================== BACKUP QUENTE DIÁRIO AUTOMÁTICO (ROTAÇÃO 7 DIAS) ==================== */
 
+/**
+ * Executa backup quente diário do SQLite com rotação de 7 dias, sem depender de `saveCoreDbToSqlite`.
+ */
+export async function runScheduledSqliteBackup(dataDir) {
+  if (!dataDir) return false;
+  const inst = getSqliteInstance(dataDir);
+  const today = new Date().toISOString().slice(0, 10);
+  if (inst.lastBackupDate === today) return false;
+  // Não gera backup em diretórios temporários de testes unitários
+  if (inst.baseDir.includes('Temp') || inst.baseDir.includes('/tmp')) return false;
+  inst.lastBackupDate = today;
+
+  try {
+    const backupDir = path.join(inst.baseDir, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const targetPath = path.join(backupDir, `rit-${today}.db`);
+    if (!fs.existsSync(targetPath)) {
+      await sqliteBackup(inst.db, targetPath);
+    }
+    // Mantém apenas os últimos 7 backups diários
+    const files = fs.readdirSync(backupDir)
+      .filter(f => f.startsWith('rit-') && f.endsWith('.db'))
+      .sort();
+    while (files.length > 7) {
+      const oldest = files.shift();
+      try { fs.unlinkSync(path.join(backupDir, oldest)); } catch { /* ignore */ }
+    }
+    return true;
+  } catch (e) {
+    console.warn('[SQLite Backup] Aviso ao criar snapshot diário:', e.message);
+    return false;
+  }
+}
+
 function scheduleDailySqliteBackup(inst) {
   const today = new Date().toISOString().slice(0, 10);
   if (inst.lastBackupDate === today) return;
-  inst.lastBackupDate = today;
-
-  // Não gera backup em diretórios temporários de testes unitários
   if (inst.baseDir.includes('Temp') || inst.baseDir.includes('/tmp')) return;
 
-  const timer = setTimeout(async () => {
-    try {
-      const backupDir = path.join(inst.baseDir, 'backups');
-      fs.mkdirSync(backupDir, { recursive: true });
-      const targetPath = path.join(backupDir, `rit-${today}.db`);
-      if (!fs.existsSync(targetPath)) {
-        await sqliteBackup(inst.db, targetPath);
-      }
-      // Mantém apenas os últimos 7 backups diários
-      const files = fs.readdirSync(backupDir)
-        .filter(f => f.startsWith('rit-') && f.endsWith('.db'))
-        .sort();
-      while (files.length > 7) {
-        const oldest = files.shift();
-        try { fs.unlinkSync(path.join(backupDir, oldest)); } catch { /* ignore */ }
-      }
-    } catch (e) {
-      console.warn('[SQLite Backup] Aviso ao criar snapshot diário:', e.message);
-    }
+  const timer = setTimeout(() => {
+    void runScheduledSqliteBackup(inst.baseDir);
   }, 1500);
 
   if (typeof timer.unref === 'function') timer.unref();
+}
+
+function closeInstCleanly(inst) {
+  if (!inst?.db) return;
+  try { inst.db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch { /* ignore */ }
+  try { inst.db.close(); } catch { /* ignore */ }
 }
 
 export function closeSqliteInstance(dirOrTenantDir) {
   const baseDir = resolveBaseDir(dirOrTenantDir);
   const inst = dbInstances.get(baseDir);
   if (inst) {
-    try { inst.db.close(); } catch { /* ignore */ }
+    closeInstCleanly(inst);
     dbInstances.delete(baseDir);
   }
 }
 
 export function closeAllSqliteInstances() {
   for (const [dir, inst] of dbInstances.entries()) {
-    try { inst.db.close(); } catch { /* ignore */ }
+    closeInstCleanly(inst);
     dbInstances.delete(dir);
   }
 }
 
-// Garante que em chamadas fs.rmSync(tmpDir) (ex: suítes de teste no Windows),
+// Garante que em chamadas fs.rmSync(tmpDir) (restrito a ambiente de teste),
 // qualquer instância SQLite aberta dentro do diretório seja fechada antes da remoção.
-const origRmSync = fs.rmSync.bind(fs);
-fs.rmSync = function sqliteSafeRmSync(targetPath, options = {}) {
-  try {
-    const resolvedTarget = path.resolve(String(targetPath));
-    for (const [dir, inst] of dbInstances.entries()) {
-      if (dir === resolvedTarget || dir.startsWith(resolvedTarget + path.sep)) {
-        try { inst.db.close(); } catch { /* ignore */ }
-        dbInstances.delete(dir);
+if (isTestRuntime()) {
+  const origRmSync = fs.rmSync.bind(fs);
+  fs.rmSync = function sqliteSafeRmSync(targetPath, options = {}) {
+    try {
+      const resolvedTarget = path.resolve(String(targetPath));
+      for (const [dir, inst] of dbInstances.entries()) {
+        if (dir === resolvedTarget || dir.startsWith(resolvedTarget + path.sep)) {
+          closeInstCleanly(inst);
+          dbInstances.delete(dir);
+        }
       }
-    }
-  } catch { /* ignore */ }
-  return origRmSync(targetPath, { maxRetries: 10, retryDelay: 50, ...options });
-};
+    } catch { /* ignore */ }
+    return origRmSync(targetPath, { maxRetries: 10, retryDelay: 50, ...options });
+  };
+}
 
 /* ==================== ATOMIC RACE-SAFE PRIMITIVES ==================== */
 

@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('../lib/rit-native.js', () => ({
   RIT_STUDENT_SERVER: 'https://app.treinerit.com.br',
+  RIT_PORTAL_URL: 'https://painel.treinerit.com.br',
   openPortalNativeApp: (...a) => h.openPortalNativeApp(...a),
   rememberStudentNativeMode: (...a) => h.rememberStudentNativeMode(...a),
   isRitDefaultServer: u => u === 'https://app.treinerit.com.br',
@@ -200,6 +201,17 @@ describe('MobileOnboarding & web-like mobile password auth', () => {
     type(phoneInput, '11988776655')
     expect(phoneInput.value).toBe('(11) 98877-6655')
 
+    // Missing LGPD terms acceptance must be rejected
+    await act(async () => { buttonByText('Create profile').click() })
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Termos')
+    expect(sendMobileVerificationCode).not.toHaveBeenCalled()
+
+    const termsBox = host.querySelector('input[name="terms-accepted"]')
+    expect(termsBox).toBeTruthy()
+    expect(termsBox.checked).toBe(false)
+    await act(async () => { termsBox.click() })
+    expect(termsBox.checked).toBe(true)
+
     await act(async () => { buttonByText('Create profile').click() })
     expect(sendMobileVerificationCode).toHaveBeenCalledWith(
       'https://app.treinerit.com.br',
@@ -234,7 +246,8 @@ describe('MobileOnboarding & web-like mobile password auth', () => {
         challengeId: 'chal_reg_1',
         otpCode: '654321',
         deviceId: 'dev_test_123456',
-        requireEmailOtp: true
+        requireEmailOtp: true,
+        termsAccepted: true
       },
       expect.any(Function)
     )

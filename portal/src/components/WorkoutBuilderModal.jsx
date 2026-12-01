@@ -13,6 +13,7 @@ import {
   Segmented
 } from './ui.jsx';
 import { portalApi, toast, newIdempotencyKey, suggestCoachWorkouts } from '../lib/api.js';
+import { isFullSurfaceEnabled } from '../lib/mvp-flags.js';
 import ExerciseMediaModal, { GymExThumb } from './ExerciseMediaModal.jsx';
 
 const ROUTINE_GLYPHS = [
@@ -610,7 +611,8 @@ export default function WorkoutBuilderModal({
         </div>
       }
     >
-      {/* Copiloto IA de Prescrição (Fase 3.1) */}
+      {/* Copiloto IA de Prescrição (Fase 3.1) — oculto no MVP quando VITE_FULL_SURFACE !== '1' */}
+      {isFullSurfaceEnabled() && (
       <div className="b2b-card" style={{ padding: 14, marginBottom: 14, background: 'var(--bg-el)', border: '1px solid var(--sep)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -728,6 +730,7 @@ export default function WorkoutBuilderModal({
           </div>
         )}
       </div>
+      )}
 
       {/* Treinos da ficha (A, B, C…): sempre visível no topo (desktop e mobile) */}
       <div className="b2b-wk-bar">

@@ -13,6 +13,12 @@ const MARGIN_TOP = 36;
 const FOOTER_Y = PAGE_H - 34;
 const MAX_CONTENT_Y = FOOTER_Y - 18;
 
+function formatTrainerLabel(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  return /^(prof\.?|profa\.?|professor|professora)\b/i.test(clean) ? clean : `Prof. ${clean}`;
+}
+
 const WEEKDAYS_PT = {
   0: 'Domingo',
   1: 'Segunda-feira',
@@ -605,7 +611,7 @@ export function buildPrescriptionPlanPdfBytes({
     const profLabel = routine?.prescribedBy?.name || routine?.prescribedBy?.trainerName || trainerName;
     const subMeta = [
       scheduled.length ? `Dias: ${scheduled.join(', ')}` : 'Ficha complementar / Livre',
-      profLabel ? `Prof. ${profLabel}` : ''
+      profLabel ? formatTrainerLabel(profLabel) : ''
     ].filter(Boolean).join(' · ');
 
     const drawRoutineHead = continued => {

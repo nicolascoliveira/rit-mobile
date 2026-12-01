@@ -196,7 +196,13 @@ export function applyGymBranding(branding, theme = 'dark', meta = {}) {
 
     const root = document.documentElement
     const hex = cleanHex(currentBranding.primaryColor)
-    if (isCustomTenant && hex) {
+    if (isCustomTenant && hex === '#d0ff00') {
+      appliedBrandingAccent = false
+      root.dataset.accent = 'lime'
+      for (const k of ['--acc', '--acc-2', '--on-acc', '--acc-ink', '--knob-ring']) {
+        root.style.removeProperty(k)
+      }
+    } else if (isCustomTenant && hex) {
       const vars = customAccentVars(hex, root.dataset.theme || theme)
       if (vars) {
         root.dataset.accent = 'custom'
@@ -208,7 +214,7 @@ export function applyGymBranding(branding, theme = 'dark', meta = {}) {
     } else if (appliedBrandingAccent) {
       appliedBrandingAccent = false
       if (root.dataset.accent === 'custom') delete root.dataset.accent
-      for (const k of ['--acc', '--acc-2', '--on-acc', '--acc-ink']) {
+      for (const k of ['--acc', '--acc-2', '--on-acc', '--acc-ink', '--knob-ring']) {
         root.style.removeProperty(k)
       }
     }

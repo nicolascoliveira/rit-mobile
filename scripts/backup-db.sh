@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# RIT SAAS — SCRIPT DE BACKUP A QUENTE DE PRODUÇÃO (SQLITE WAL + POSTGRES)
+# RIT SAAS — SCRIPT DE BACKUP A QUENTE DE PRODUÇÃO (SQLITE WAL + POSTGRES + R2)
 # ==============================================================================
 # Execução recomendada via Cron diariamente (ex: às 03:00 da manhã):
 #   0 3 * * * /bin/bash /opt/rit/scripts/backup-db.sh >> /var/log/rit-backup.log 2>&1
@@ -12,74 +12,230 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DATA_DIR="${DATA_DIR:-$ROOT_DIR/data}"
 BACKUP_DIR="${BACKUP_DIR:-$DATA_DIR/backups/daily_archives}"
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env}"
+LOCAL_RETENTION_DAYS="${BACKUP_LOCAL_RETENTION_DAYS:-14}"
+REMOTE_RETENTION_DAYS="${BACKUP_REMOTE_RETENTION_DAYS:-30}"
 TIMESTAMP="$(date +'%Y-%m-%d_%H%M%S')"
 DATE_TAG="$(date +'%Y-%m-%d')"
 
+STAGE_DIR=""
+cleanup() {
+    if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
+        rm -rf "$STAGE_DIR"
+    fi
+}
+trap cleanup EXIT
+
+progress() {
+    local bar="$1"
+    local pct="$2"
+    local step="$3"
+    local desc="$4"
+    printf '[%s] %s%% (%s) - %s\n' "$bar" "$pct" "$step" "$desc"
+}
+
+to_node_path() {
+    local p="$1"
+    if command -v cygpath >/dev/null 2>&1 && [[ "$(uname -s)" == MINGW* || "$(uname -s)" == CYGWIN* || "$(uname -s)" == MSYS* ]]; then
+        cygpath -w "$p"
+    else
+        printf '%s' "$p"
+    fi
+}
+
+read_env_if_unset() {
+    local key="$1"
+    if [ -n "${!key:-}" ] || [ ! -f "$ENV_FILE" ]; then
+        return 0
+    fi
+    local line val
+    line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}=" "$ENV_FILE" | tail -n 1 || true)"
+    if [ -n "$line" ]; then
+        val="${line#*=}"
+        val="${val%$'\r'}"
+        if [[ "$val" =~ ^\"(.*)\"$ ]]; then
+            val="${BASH_REMATCH[1]}"
+        elif [[ "$val" =~ ^\'(.*)\'$ ]]; then
+            val="${BASH_REMATCH[1]}"
+        fi
+        printf -v "$key" '%s' "$val"
+        export "${key?}"
+    fi
+}
+
+BACKUP_ENV_FILE="${BACKUP_ENV_FILE:-$ROOT_DIR/.backup.env}"
+if [ -f /opt/rit/.backup.env ]; then
+    set -a
+    . /opt/rit/.backup.env
+    set +a
+elif [ -f "$BACKUP_ENV_FILE" ]; then
+    set -a
+    . "$BACKUP_ENV_FILE"
+    set +a
+fi
+
+read_env_if_unset "BACKUP_ENCRYPTION_KEY"
+read_env_if_unset "BACKUP_R2_REMOTE"
+read_env_if_unset "BACKUP_S3_BUCKET"
+read_env_if_unset "BACKUP_LOCAL_RETENTION_DAYS"
+read_env_if_unset "BACKUP_REMOTE_RETENTION_DAYS"
+LOCAL_RETENTION_DAYS="${BACKUP_LOCAL_RETENTION_DAYS:-$LOCAL_RETENTION_DAYS}"
+REMOTE_RETENTION_DAYS="${BACKUP_REMOTE_RETENTION_DAYS:-$REMOTE_RETENTION_DAYS}"
+
 mkdir -p "$BACKUP_DIR"
+umask 077
 
 echo "[$(date +'%T')] Iniciando rotina de backup de produção da Rit..."
 
-echo "[██░░░░░░░░] 20% (1/5) - Snapshot atômico do SQLite (rit.db)"
-# 1. Snapshot a quente do banco SQLite principal (rit.db)
+# 1/5 — Snapshot online atômico do SQLite (rit.db) via node:sqlite backup()
+progress "██░░░░░░░░" "20" "1/5" "Snapshot atômico do SQLite (rit.db via node:sqlite)"
 SQLITE_DB="$DATA_DIR/rit.db"
 SQLITE_DEST="$BACKUP_DIR/rit-db-$TIMESTAMP.sqlite"
-API_CONTAINER="$(docker ps --format '{{.Names}}' | grep -v 'evolution' | grep -E '(^|[-_])api([_-][0-9]+|$)' | head -n 1 || true)"
+API_CONTAINER="$(docker ps --format '{{.Names}}' 2>/dev/null | grep -v 'evolution' | grep -E '(^|[-_])api([_-][0-9]+|$)' | head -n 1 || true)"
 
 if [ -f "$SQLITE_DB" ]; then
-    echo "[$(date +'%T')] Criando snapshot atômico do SQLite (rit.db)..."
-    umask 077
-    if command -v sqlite3 >/dev/null 2>&1; then
+    if [ -n "$API_CONTAINER" ] && [ "$DATA_DIR" = "$ROOT_DIR/data" ] && [ "$BACKUP_DIR" = "$DATA_DIR/backups/daily_archives" ]; then
+        docker exec -e "RIT_BACKUP_TS=$TIMESTAMP" "$API_CONTAINER" node --input-type=module -e "
+            import { DatabaseSync, backup } from 'node:sqlite';
+            import { renameSync } from 'node:fs';
+            const ts = process.env.RIT_BACKUP_TS;
+            const tmp = '/data/backups/daily_archives/rit-db-' + ts + '.sqlite.tmp';
+            const dst = '/data/backups/daily_archives/rit-db-' + ts + '.sqlite';
+            const db = new DatabaseSync('/data/rit.db');
+            try {
+                await backup(db, tmp);
+            } finally {
+                db.close();
+            }
+            renameSync(tmp, dst);
+        "
+        chmod 600 "$SQLITE_DEST"
+    elif command -v node >/dev/null 2>&1 && node --input-type=module -e "import 'node:sqlite'" >/dev/null 2>&1; then
+        SRC_NODE_PATH="$(to_node_path "$SQLITE_DB")"
+        TMP_NODE_PATH="$(to_node_path "${SQLITE_DEST}.tmp")"
+        SRC_DB="$SRC_NODE_PATH" DST_DB="$TMP_NODE_PATH" node --input-type=module -e "
+            import { DatabaseSync, backup } from 'node:sqlite';
+            const db = new DatabaseSync(process.env.SRC_DB);
+            try {
+                await backup(db, process.env.DST_DB);
+            } finally {
+                db.close();
+            }
+        "
+        mv "${SQLITE_DEST}.tmp" "$SQLITE_DEST"
+        chmod 600 "$SQLITE_DEST"
+    elif command -v sqlite3 >/dev/null 2>&1; then
         sqlite3 "$SQLITE_DB" ".timeout 5000" "PRAGMA wal_checkpoint(PASSIVE);"
         sqlite3 "$SQLITE_DB" ".timeout 5000" ".backup '${SQLITE_DEST}.tmp'"
         mv "${SQLITE_DEST}.tmp" "$SQLITE_DEST"
-    elif [ -n "$API_CONTAINER" ] && [ "$DATA_DIR" = "$ROOT_DIR/data" ]; then
-        docker exec "$API_CONTAINER" node -e "import('node:sqlite').then(async ({ DatabaseSync, backup }) => { const db = new DatabaseSync('/data/rit.db'); await backup(db, '/data/backups/daily_archives/rit-db-${TIMESTAMP}.sqlite'); db.close(); })"
+        chmod 600 "$SQLITE_DEST"
     else
-        # Fallback caso sqlite3 CLI não esteja no host e container api não esteja rodando
-        cp "$SQLITE_DB" "$SQLITE_DEST"
-        [ -f "${SQLITE_DB}-wal" ] && cp "${SQLITE_DB}-wal" "${SQLITE_DEST}-wal" || true
-        [ -f "${SQLITE_DB}-shm" ] && cp "${SQLITE_DB}-shm" "${SQLITE_DEST}-shm" || true
+        echo "[$(date +'%T')] ERRO: nem node:sqlite nem sqlite3 disponíveis para backup online de $SQLITE_DB" >&2
+        exit 1
     fi
-    [ -f "$DATA_DIR/secret" ] && cp -p "$DATA_DIR/secret" "$BACKUP_DIR/secret-$DATE_TAG.key" && chmod 600 "$BACKUP_DIR/secret-$DATE_TAG.key" || true
-    [ -f "$DATA_DIR/vapid.json" ] && cp -p "$DATA_DIR/vapid.json" "$BACKUP_DIR/vapid-$DATE_TAG.json" && chmod 600 "$BACKUP_DIR/vapid-$DATE_TAG.json" || true
     echo "[$(date +'%T')] Snapshot SQLite concluído: $SQLITE_DEST"
 else
     echo "[$(date +'%T')] Aviso: rit.db não encontrado em $DATA_DIR"
 fi
 
-echo "[████░░░░░░] 40% (2/5) - Exportando PostgreSQL da Evolution API"
-# 2. Dump do PostgreSQL da Evolution API (WhatsApp)
+# 2/5 — Dump comprimido (gzip) do PostgreSQL da Evolution API
+progress "████░░░░░░" "40" "2/5" "Exportando PostgreSQL da Evolution API (pg_dump + gzip)"
 PG_DEST="$BACKUP_DIR/evolution-pg-$TIMESTAMP.sql.gz"
-PG_CONTAINER="$(docker ps --format '{{.Names}}' | grep "evolution-postgres" | head -n 1 || true)"
+PG_CONTAINER="$(docker ps --format '{{.Names}}' 2>/dev/null | grep "evolution-postgres" | head -n 1 || true)"
 if [ -n "$PG_CONTAINER" ]; then
-    echo "[$(date +'%T')] Exportando banco PostgreSQL da Evolution API ($PG_CONTAINER)..."
+    echo "[$(date +'%T')] Exportando banco PostgreSQL ($PG_CONTAINER)..."
     if docker exec "$PG_CONTAINER" sh -c 'pg_dump -U "${POSTGRES_USER:-evolution}" "${POSTGRES_DB:-evolution}"' | gzip > "${PG_DEST}.tmp"; then
+        gzip -t "${PG_DEST}.tmp"
         mv "${PG_DEST}.tmp" "$PG_DEST"
+        chmod 600 "$PG_DEST"
         echo "[$(date +'%T')] Dump PostgreSQL concluído: $PG_DEST"
     else
         rm -f "${PG_DEST}.tmp"
-        echo "[$(date +'%T')] Aviso: falha ao exportar banco PostgreSQL da Evolution API" >&2
+        echo "[$(date +'%T')] ERRO: falha ao exportar banco PostgreSQL da Evolution API" >&2
+        exit 1
     fi
+else
+    echo "[$(date +'%T')] Aviso: container evolution-postgres não encontrado; etapa ignorada."
 fi
 
-echo "[██████░░░░] 60% (3/5) - Compactando mídias customizadas"
-# 3. Compactação de mídias customizadas dos exercícios (uploads/)
+# 3/5 — Compactação de mídias customizadas (uploads/)
+progress "██████░░░░" "60" "3/5" "Compactando mídias customizadas (uploads/)"
 UPLOADS_DIR="$DATA_DIR/uploads"
-if [ -d "$UPLOADS_DIR" ] && [ "$(ls -A "$UPLOADS_DIR")" ]; then
+UPLOADS_DEST="$BACKUP_DIR/uploads-$DATE_TAG.tar.gz"
+if [ -d "$UPLOADS_DIR" ] && [ -n "$(ls -A "$UPLOADS_DIR" 2>/dev/null || true)" ]; then
     echo "[$(date +'%T')] Compactando fotos e vídeos de exercícios customizados..."
-    tar -czf "$BACKUP_DIR/uploads-$DATE_TAG.tar.gz" -C "$DATA_DIR" uploads
+    tar -czf "${UPLOADS_DEST}.tmp" -C "$DATA_DIR" uploads
+    mv "${UPLOADS_DEST}.tmp" "$UPLOADS_DEST"
+    chmod 600 "$UPLOADS_DEST"
+    echo "[$(date +'%T')] Pacote de mídias concluído: $UPLOADS_DEST"
+else
+    echo "[$(date +'%T')] Aviso: diretório uploads/ ausente ou vazio; etapa ignorada."
 fi
 
-echo "[████████░░] 80% (4/5) - Aplicando rotação de backups (14 dias)"
-# 4. Rotação local (mantém os últimos 14 dias de backups)
-echo "[$(date +'%T')] Limpando arquivos de backup locais com mais de 14 dias..."
-find "$BACKUP_DIR" -type f \( -name "rit-db-*" -o -name "evolution-pg-*" -o -name "uploads-*" -o -name "secret-*.key" -o -name "vapid-*.json" \) -mtime +14 -delete
+# 4/5 — Pacote criptografado (AES-256-CBC + PBKDF2) de secret*, vapid*.json e .env
+progress "████████░░" "80" "4/5" "Empacotando chaves e .env criptografados (AES-256-CBC)"
+SECRETS_DEST="$BACKUP_DIR/secrets-$TIMESTAMP.tar.gz.enc"
+if [ -n "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+    STAGE_DIR="$(mktemp -d)"
+    chmod 700 "$STAGE_DIR"
+    mkdir -p "$STAGE_DIR/data"
+    SECRET_COUNT=0
 
-echo "[██████████] 100% (5/5) - Sincronização offsite e finalização"
-# 5. Opcional: Envio Offsite para AWS S3 ou Cloudflare R2 (sem --delete para impedir wipe acidental)
-if [ -n "${BACKUP_S3_BUCKET:-}" ] && command -v aws >/dev/null 2>&1; then
-    echo "[$(date +'%T')] Sincronizando com armazenamento em nuvem S3: $BACKUP_S3_BUCKET..."
+    shopt -s nullglob
+    for f in "$DATA_DIR"/secret* "$DATA_DIR"/vapid*.json; do
+        if [ -f "$f" ]; then
+            cp -p "$f" "$STAGE_DIR/data/"
+            SECRET_COUNT=$((SECRET_COUNT + 1))
+        fi
+    done
+    shopt -u nullglob
+
+    if [ -f "$ENV_FILE" ]; then
+        cp -p "$ENV_FILE" "$STAGE_DIR/.env"
+        SECRET_COUNT=$((SECRET_COUNT + 1))
+    fi
+
+    if [ "$SECRET_COUNT" -gt 0 ]; then
+        tar -czf - -C "$STAGE_DIR" . | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:BACKUP_ENCRYPTION_KEY -out "${SECRETS_DEST}.tmp"
+        mv "${SECRETS_DEST}.tmp" "$SECRETS_DEST"
+        chmod 600 "$SECRETS_DEST"
+        echo "[$(date +'%T')] Pacote de segredos criptografado concluído: $SECRETS_DEST ($SECRET_COUNT arquivo(s))"
+    else
+        echo "[$(date +'%T')] Aviso: nenhum secret*, vapid*.json ou .env encontrado para criptografar."
+    fi
+
+    rm -rf "$STAGE_DIR"
+    STAGE_DIR=""
+else
+    echo "[$(date +'%T')] Aviso: BACKUP_ENCRYPTION_KEY não definida; pacote criptografado de segredos ignorado."
+fi
+
+# 5/5 — Rotação local (14d), upload offsite para Cloudflare R2 (rclone) e rotação remota (30d)
+progress "██████████" "100" "5/5" "Rotação local (${LOCAL_RETENTION_DAYS}d) e envio offsite (R2 / ${REMOTE_RETENTION_DAYS}d)"
+echo "[$(date +'%T')] Limpando arquivos de backup locais com mais de ${LOCAL_RETENTION_DAYS} dias..."
+find "$BACKUP_DIR" -maxdepth 1 -type f \( \
+    -name "rit-db-*" -o \
+    -name "evolution-pg-*" -o \
+    -name "uploads-*" -o \
+    -name "secrets-*.tar.gz.enc" -o \
+    -name "secret-*.key" -o \
+    -name "vapid-*.json" \
+\) -mtime +"$LOCAL_RETENTION_DAYS" -delete
+
+if [ -n "${BACKUP_R2_REMOTE:-}" ]; then
+    if ! command -v rclone >/dev/null 2>&1; then
+        echo "[$(date +'%T')] ERRO: BACKUP_R2_REMOTE configurado ($BACKUP_R2_REMOTE), mas rclone não está instalado." >&2
+        exit 1
+    fi
+    echo "[$(date +'%T')] Enviando backups para Cloudflare R2 ($BACKUP_R2_REMOTE)..."
+    rclone copy "$BACKUP_DIR" "$BACKUP_R2_REMOTE" --transfers 4 --checkers 8
+    echo "[$(date +'%T')] Aplicando rotação remota de ${REMOTE_RETENTION_DAYS} dias em $BACKUP_R2_REMOTE..."
+    rclone delete "$BACKUP_R2_REMOTE" --min-age "${REMOTE_RETENTION_DAYS}d"
+elif [ -n "${BACKUP_S3_BUCKET:-}" ] && command -v aws >/dev/null 2>&1; then
+    echo "[$(date +'%T')] Sincronizando com armazenamento S3 legado: $BACKUP_S3_BUCKET..."
     aws s3 sync "$BACKUP_DIR" "s3://$BACKUP_S3_BUCKET/rit-backups/"
+else
+    echo "[$(date +'%T')] Aviso: BACKUP_R2_REMOTE não configurado; envio offsite ignorado."
 fi
 
 echo "[$(date +'%T')] Rotina de backup concluída com sucesso!"

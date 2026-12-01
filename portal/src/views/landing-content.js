@@ -79,21 +79,21 @@ export function currentLandingPage(path) {
 
 export const LEGAL_DOCS = {
   terms: {
-    eyebrow: 'JURÍDICO • RIT TECNOLOGIA FITNESS',
-    title: 'Termos de Uso — Plataforma Rit',
-    updatedAt: 'Vigência: 2026',
+    eyebrow: 'JURÍDICO • TREINERIT',
+    title: 'Termos de Uso — Plataforma TreinerIT',
+    updatedAt: 'Versão 2026-11-v2',
     sections: [
       {
         heading: '1. Objeto e Licenciamento SaaS B2B',
-        body: 'A Rit disponibiliza infraestrutura em nuvem para gestão operacional de academias, estúdios e treinadores independentes, incluindo painel administrativo, prescrição inteligente de treinos e aplicativo web/PWA white-label para alunos.'
+        body: 'A TreinerIT disponibiliza infraestrutura em nuvem para gestão operacional de academias, estúdios e treinadores independentes, incluindo painel administrativo, prescrição inteligente de treinos e aplicativo web/PWA e nativo para alunos.'
       },
       {
         heading: '2. Responsabilidade sobre Cadastros e Treinos',
-        body: 'Cada academia contratante (tenant) é responsável pela veracidade cadastral de sua equipe e alunos, bem como pela supervisão técnica de profissionais habilitados (CREF) na prescrição de exercícios físicos.'
+        body: 'Cada academia ou personal contratante (Controlador) é responsável pela veracidade cadastral de sua equipe e alunos, bem como pela supervisão técnica de profissionais habilitados (CREF) na prescrição de exercícios físicos.'
       },
       {
         heading: '3. Assinatura, Cobrança e Cancelamento',
-        body: 'Os planos corporativos seguem periodicidade mensal conforme capacidade contratada, com faturamento processado via Mercado Pago (PIX ou boleto/link). O cancelamento pode ser solicitado pelo gestor sem multa de fidelidade, respeitando o ciclo vigente.'
+        body: 'Os planos corporativos oferecem assinatura recorrente no cartão via Mercado Pago (/preapproval) ou pagamento avulso via PIX, sem multa de fidelidade, com cancelamento self-service e direito de arrependimento de 7 dias na primeira contratação.'
       },
       {
         heading: '4. Suporte e Contato Oficial',
@@ -102,30 +102,30 @@ export const LEGAL_DOCS = {
     ]
   },
   privacy: {
-    eyebrow: 'PRIVACIDADE & LGPD • RIT TECNOLOGIA FITNESS',
+    eyebrow: 'PRIVACIDADE & LGPD • TREINERIT',
     title: 'Política de Privacidade e Dados (LGPD)',
-    updatedAt: 'Conformidade Lei 13.709/2018',
+    updatedAt: 'Conformidade Lei 13.709/2018 · Versão 2026-11-v2',
     sections: [
       {
-        heading: '1. Controlador e Operador dos Dados',
-        body: 'Para dados de alunos cadastrados em uma unidade, a academia contratante atua como Controladora e a Rit atua como Operadora, tratando informações exclusivamente para execução do serviço contratado.'
+        heading: '1. Controlador e Operadora dos Dados (DPA)',
+        body: 'Para dados de alunos cadastrados em uma unidade, a academia ou personal contratante atua como Controlador(a) e a TreinerIT atua como Operadora, tratando informações exclusivamente para execução do serviço contratado.'
       },
       {
-        heading: '2. Dados Tratados na Plataforma',
-        body: 'Tratamos apenas dados necessários ao funcionamento do serviço: nome, e-mail de acesso, telefone WhatsApp (quando informado para notificações e recuperação), histórico de treinos, check-ins e métricas corporais inseridas na plataforma.'
+        heading: '2. Dados Sensíveis de Saúde (Art. 11 LGPD)',
+        body: 'Tratamos apenas dados necessários ao funcionamento do serviço: nome, e-mail, WhatsApp, histórico de treinos, cargas, peso corporal, avaliações físicas e vídeos inseridos na plataforma.'
       },
       {
-        heading: '3. Segurança e Não Compartilhamento',
-        body: 'A Rit não comercializa dados pessoais com terceiros. Comunicações trafegam criptografadas via HTTPS, senhas utilizam derivação criptográfica com salt individual (scrypt) e o acesso suporta Passkeys/WebAuthn.'
+        heading: '3. Segurança e Suboperadores',
+        body: 'A TreinerIT não comercializa dados pessoais. Operamos com isolamento multi-tenant, HTTPS, derivação scrypt, Passkeys/WebAuthn e suboperadores essenciais (Oracle Cloud OCI, Mercado Pago, provedor de e-mail e Evolution/WhatsApp).'
       },
       {
-        heading: '4. Direitos do Titular e Encarregado (DPO)',
-        body: 'Solicitações de acesso, correção, portabilidade ou exclusão de dados podem ser encaminhadas à academia vinculada ou diretamente ao nosso canal de privacidade em contato@treinerit.com.br.'
+        heading: '4. Retenção e Canal do Encarregado (DPO)',
+        body: 'Portabilidade em JSON disponível a qualquer momento, prazo de 30 dias pós-encerramento para exportação e eliminação em até 90 dias. Canal DPO: contato@treinerit.com.br.'
       }
     ]
   },
   security: {
-    eyebrow: 'INFRAESTRUTURA • RIT TECNOLOGIA FITNESS',
+    eyebrow: 'INFRAESTRUTURA • TREINERIT',
     title: 'Segurança e Disponibilidade SaaS',
     updatedAt: 'Arquitetura Isolada em Produção',
     sections: [

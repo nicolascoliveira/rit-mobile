@@ -1,0 +1,157 @@
+# ==============================================================================
+# RIT SAAS — CADDYFILE PRODUÇÃO + 1PANEL + MAILCOW WEBMAIL (VPS 2 ORACLE)
+# ==============================================================================
+# Ambiente de testes/staging roda EXCLUSIVAMENTE na máquina local do fundador.
+# A VPS 2 roda apenas Produção (/opt/rit) + 1Panel + Mailcow Webmail.
+#
+# Requisito de volume no serviço `caddy` (docker-compose.vps.yml):
+#   - ./caddy-pages:/srv/caddy-pages:ro
+# Contendo `maintenance.html` e flags opcionais `maintenance-prod.on/.json`
+# gerenciadas por `scripts/maintenance.sh`.
+# ==============================================================================
+
+(rit_access_log) {
+    log {
+        output file /data/access-rit.log {
+            roll_size 20mb
+            roll_keep 5
+            roll_keep_for 168h
+        }
+        format json
+    }
+}
+
+# Resiliência automática (502/503/504 no deploy) + Modo Manutenção instantâneo (E04/E05)
+# Uso: import rit_resilience maintenance-prod
+(rit_resilience) {
+    handle /__rit_maintenance.json {
+        header Cache-Control "no-store, no-cache, must-revalidate"
+        header Content-Type "application/json; charset=utf-8"
+        @maint_json file {
+            root /srv/caddy-pages
+            try_files {args[0]}.json
+        }
+        handle @maint_json {
+            root * /srv/caddy-pages
+            rewrite * /{args[0]}.json
+            file_server
+        }
+        respond `{"active":false}` 200
+    }
+
+    @maint_api {
+        not path /api/health /api/saas/billing/webhook /__rit_maintenance.json
+        file {
+            root /srv/caddy-pages
+            try_files {args[0]}.on
+        }
+        path /api/*
+    }
+    handle @maint_api {
+        header Content-Type "application/json; charset=utf-8"
+        header Cache-Control "no-store"
+        header Retry-After "30"
+        respond `{"error":"maintenance","message":"Sistema em manutenção rápida. Voltamos em instantes."}` 503
+    }
+
+    @maint_json_accept {
+        not path /api/health /api/saas/billing/webhook /__rit_maintenance.json
+        file {
+            root /srv/caddy-pages
+            try_files {args[0]}.on
+        }
+        header Accept *application/json*
+    }
+    handle @maint_json_accept {
+        header Content-Type "application/json; charset=utf-8"
+        header Cache-Control "no-store"
+        header Retry-After "30"
+        respond `{"error":"maintenance","message":"Sistema em manutenção rápida. Voltamos em instantes."}` 503
+    }
+
+    @maint_html {
+        not path /api/health /api/saas/billing/webhook /__rit_maintenance.json
+        file {
+            root /srv/caddy-pages
+            try_files {args[0]}.on
+        }
+    }
+    handle @maint_html {
+        header Content-Type "text/html; charset=utf-8"
+        header Cache-Control "no-store, no-cache, must-revalidate"
+        header Retry-After "15"
+        root * /srv/caddy-pages
+        rewrite * /maintenance.html
+        file_server {
+            status 503
+        }
+    }
+
+    handle_errors 502 503 504 {
+        @api_err path /api/*
+        handle @api_err {
+            header Content-Type "application/json; charset=utf-8"
+            header Cache-Control "no-store"
+            header Retry-After "10"
+            respond `{"error":"upstream-restarting","message":"Servidor atualizando, tente novamente em alguns segundos."}` 503
+        }
+        handle {
+            header Content-Type "text/html; charset=utf-8"
+            header Cache-Control "no-store, no-cache, must-revalidate"
+            header Retry-After "10"
+            root * /srv/caddy-pages
+            rewrite * /maintenance.html
+            file_server {
+                status 503
+            }
+        }
+    }
+}
+
+# --- PRODUÇÃO ---
+treinerit.com.br {
+    import rit_access_log
+    encode zstd gzip
+    import rit_resilience maintenance-prod
+    handle {
+        reverse_proxy rit-vps2-portal-1:80
+    }
+}
+
+www.treinerit.com.br {
+    redir https://treinerit.com.br{uri} permanent
+}
+
+app.treinerit.com.br {
+    import rit_access_log
+    encode zstd gzip
+    import rit_resilience maintenance-prod
+    handle {
+        reverse_proxy rit-vps2-web-1:80
+    }
+}
+
+painel.treinerit.com.br, gestao.treinerit.com.br {
+    import rit_access_log
+    encode zstd gzip
+    import rit_resilience maintenance-prod
+    handle {
+        reverse_proxy rit-vps2-portal-1:80
+    }
+}
+
+# --- PAINEL ADMINISTRATIVO 1PANEL (VPS 2 via Cloudflare Proxy) ---
+1panel.treinerit.com.br {
+    encode zstd gzip
+    reverse_proxy 172.18.0.1:2090
+}
+
+# --- MAILCOW WEBMAIL (SOGo + Admin Mailcow via Cloudflare Proxy) ---
+webmail.treinerit.com.br {
+    encode zstd gzip
+    reverse_proxy mailcow-web:8088 {
+        header_up Host mail.treinerit.com.br
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto https
+    }
+}

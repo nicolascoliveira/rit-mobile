@@ -3,6 +3,7 @@ import { useStore } from '../store/useStore.js'
 import { activeSeason, seasonInWorkout } from '../lib/seasonal.js'
 import { useBranding } from '../lib/branding.js'
 import { useTourRunning } from '../lib/tour.js'
+import { isFullSurfaceEnabled } from '../lib/mvp-flags.js'
 
 /* The main bundle's side of the seasonal themes (lib/seasonal.js): two tiny components that render
    nothing at all unless a theme is showing, and only then fetch its module (seasonal/<id>.jsx,
@@ -24,7 +25,7 @@ const modOf = id => (mods[id] ||= {
 const useSeason = () => {
   useBranding()
   const id = useStore(s => activeSeason(s.S))
-  return useTourRunning() ? null : id
+  return (!isFullSurfaceEnabled() || useTourRunning()) ? null : id
 }
 
 // Whether the first screen this session drew was one the theme may decorate. The spider's

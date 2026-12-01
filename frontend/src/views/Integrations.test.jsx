@@ -55,11 +55,13 @@ import { searchSettings } from './settings-pages.js'
 
 let host, root, sheetHost, sheetRoot
 beforeEach(() => {
+  vi.stubEnv('VITE_FULL_SURFACE', '1')
   Object.assign(mocks, { user: null, config: null, MOBILE: false, health: null, sheets: [], navs: [], calls: [], answers: {}, confirm: null, menu: null, toast: vi.fn() })
   host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
   sheetHost = document.createElement('div'); document.body.appendChild(sheetHost); sheetRoot = createRoot(sheetHost)
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   act(() => { root.unmount(); sheetRoot.unmount() })
   host.remove(); sheetHost.remove()
 })

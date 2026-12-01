@@ -15,8 +15,6 @@
   --rit-lime-border: rgba(208, 255, 0, 0.28);
   --rit-white: #FEFFFC;
   --rit-light-bg: #F4F5F2;
-  --rit-purple: #8116E0;
-  --rit-purple-soft: rgba(129, 22, 224, 0.18);
   --rit-text-muted: #8e8e93;
   --rit-text-dim: #636366;
   --rit-border: rgba(254, 255, 252, 0.08);
@@ -351,7 +349,7 @@
   background:
     radial-gradient(320px 210px at 14% 56%, rgba(208, 255, 0, 0.28), rgba(208, 255, 0, 0.05) 55%, transparent 75%),
     radial-gradient(320px 210px at 86% 56%, rgba(208, 255, 0, 0.28), rgba(208, 255, 0, 0.05) 55%, transparent 75%),
-    radial-gradient(520px 280px at 50% 35%, rgba(129, 22, 224, 0.14), transparent 70%);
+    radial-gradient(520px 280px at 50% 35%, rgba(255, 255, 255, 0.05), transparent 70%);
   filter: blur(8px);
 }
 
@@ -1583,7 +1581,7 @@
 
 .rit-gallery-mobile {
   background:
-    radial-gradient(240px 240px at 50% 20%, rgba(129, 22, 224, 0.24), transparent 70%),
+    radial-gradient(240px 240px at 50% 20%, rgba(255, 255, 255, 0.06), transparent 70%),
     #101113;
   border: 1px solid rgba(254, 255, 252, 0.09);
   border-radius: 22px;
@@ -2212,8 +2210,7 @@
   .rit-testimonials-section,
   .rit-faq-section,
   .rit-footer {
-    content-visibility: auto;
-    contain-intrinsic-size: 1px 680px;
+    content-visibility: visible;
   }
 
   .rit-navbar,
@@ -2353,4 +2350,277 @@
   font-weight: 700;
   font-size: 14px;
   cursor: pointer;
+}
+
+/* ---------- 12. Status / Error Pages (404, 503, Runtime, Chunk, Maintenance) ---------- */
+.rit-status-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.rit-status-hero {
+  position: relative;
+  flex: 1;
+  padding: 64px 0 56px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.rit-status-hero-wrap {
+  position: relative;
+}
+
+.rit-status-code {
+  font-size: clamp(54px, 7.5vw, 92px);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.05em;
+  color: var(--rit-lime);
+  margin: 0 0 14px;
+}
+
+.rit-status-dot-live {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rit-lime);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.rit-status-live-note {
+  margin: 0 0 24px !important;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--rit-lime);
+}
+
+.rit-status-bento-section {
+  padding: 12px 0 72px;
+  position: relative;
+  z-index: 3;
+}
+
+.rit-status-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.rit-status-card {
+  background: #111113;
+  border: 1px solid rgba(254, 255, 252, 0.08);
+  border-radius: 20px;
+  padding: 26px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  text-align: left;
+  width: 100%;
+  color: inherit;
+  transition: transform 0.22s ease, border-color 0.22s ease;
+}
+
+a.rit-status-card:hover,
+button.rit-status-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(208, 255, 0, 0.35);
+}
+
+.rit-status-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rit-status-card-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--rit-lime);
+  color: var(--rit-black);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rit-status-card h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--rit-white);
+  margin: 0 0 6px;
+}
+
+.rit-status-card p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--rit-text-muted);
+  margin: 0;
+}
+
+.rit-status-card-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rit-lime);
+}
+
+.rit-status-footer {
+  padding: 40px 0 44px;
+}
+
+.rit-status-footer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding-bottom: 24px;
+  border-bottom: 1px solid rgba(254, 255, 252, 0.08);
+}
+
+.rit-status-footer-links {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: var(--rit-text-muted);
+}
+
+.rit-status-footer-links a:hover {
+  color: var(--rit-lime);
+}
+
+/* Light theme support when opened from light-mode Portal */
+.rit-landing-root.rit-status-light {
+  background-color: #F4F5F2;
+  color: #080808;
+  --rit-text-muted: #4b5563;
+}
+
+.rit-landing-root.rit-status-light .rit-navbar {
+  background: rgba(244, 245, 242, 0.9);
+  border-bottom: 1px solid rgba(8, 8, 8, 0.08);
+}
+
+.rit-landing-root.rit-status-light .btn-dark-pill,
+.rit-landing-root.rit-status-light .btn-dark-specialist {
+  background: #ffffff;
+  border: 1px solid rgba(8, 8, 8, 0.14);
+  color: #080808 !important;
+}
+
+.rit-landing-root.rit-status-light .btn-lime-glow {
+  box-shadow: 0 4px 18px rgba(8, 8, 8, 0.1);
+}
+
+.rit-landing-root.rit-status-light .rit-hero-pill {
+  background: #ffffff;
+  border: 1px solid rgba(8, 8, 8, 0.12);
+  color: #1f2937;
+}
+
+.rit-landing-root.rit-status-light .rit-status-dot-live {
+  background: #166534;
+}
+
+.rit-landing-root.rit-status-light .rit-status-code {
+  color: #080808;
+}
+
+.rit-landing-root.rit-status-light .rit-hero-title {
+  color: #080808;
+}
+
+.rit-landing-root.rit-status-light .rit-hero-wings {
+  background:
+    radial-gradient(320px 210px at 14% 56%, rgba(208, 255, 0, 0.32), transparent 75%),
+    radial-gradient(320px 210px at 86% 56%, rgba(208, 255, 0, 0.32), transparent 75%);
+}
+
+.rit-landing-root.rit-status-light .rit-hero-wing-mark {
+  opacity: 0.08;
+  filter: none;
+}
+
+.rit-landing-root.rit-status-light .rit-status-live-note {
+  color: #166534;
+}
+
+.rit-landing-root.rit-status-light .rit-status-card {
+  background: #ffffff;
+  border: 1px solid rgba(8, 8, 8, 0.1);
+}
+
+.rit-landing-root.rit-status-light .rit-num-pill {
+  background: rgba(8, 8, 8, 0.05);
+  border-color: rgba(8, 8, 8, 0.12);
+  color: #1f2937;
+}
+
+.rit-landing-root.rit-status-light .rit-status-card h2 {
+  color: #080808;
+}
+
+.rit-landing-root.rit-status-light .rit-status-card-cta {
+  color: #15803d;
+}
+
+.rit-landing-root.rit-status-light .rit-footer {
+  border-top: 1px solid rgba(8, 8, 8, 0.08);
+}
+
+.rit-landing-root.rit-status-light .rit-status-footer-top {
+  border-bottom: 1px solid rgba(8, 8, 8, 0.08);
+}
+
+.rit-landing-root.rit-status-light .rit-footer-brand .dot {
+  color: #15803d;
+}
+
+.rit-landing-root.rit-status-light .rit-footer-legal b {
+  color: #080808;
+}
+
+.rit-landing-root.rit-status-light .rit-footer-legal span {
+  color: #4b5563;
+}
+
+@media (max-width: 900px) {
+  .rit-status-bento-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .rit-status-hide-xs {
+    display: none !important;
+  }
+
+  .rit-status-hero {
+    padding: 44px 0 36px;
+  }
+
+  .rit-status-hero .rit-hero-ctas {
+    width: 100%;
+    flex-direction: column;
+    margin-bottom: 24px;
+  }
+
+  .rit-status-hero .btn-lime-glow,
+  .rit-status-hero .btn-dark-specialist {
+    width: 100%;
+    justify-content: space-between;
+  }
 }

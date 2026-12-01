@@ -11,6 +11,7 @@ import {
   rememberStudentNativeMode,
   openPortalNativeApp,
   RIT_STUDENT_SERVER,
+  RIT_PORTAL_URL,
   getOrCreateDeviceId,
   getTrustedDeviceToken
 } from '../lib/rit-native.js'
@@ -675,6 +676,7 @@ export function MobileRegisterSheet({
   const [inviteInfo, setInviteInfo] = useState({ status: 'idle', tenantName: '', studentName: '', studentEmail: '' })
   const [otpState, setOtpState] = useState(null)
   const [otpCode, setOtpCode] = useState('')
+  const [termsAccepted, setTermsAccepted] = useState(false)
   const [resendingChannel, setResendingChannel] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -793,7 +795,8 @@ export function MobileRegisterSheet({
             challengeId: otpState.challengeId,
             otpCode: cleanOtp,
             deviceId: typeof getOrCreateDeviceId === 'function' ? getOrCreateDeviceId() : '',
-            requireEmailOtp: true
+            requireEmailOtp: true,
+            termsAccepted: true
           },
           askAddDeviceData
         )
@@ -825,6 +828,7 @@ export function MobileRegisterSheet({
       : !looksLikePhone(tel) ? 'Informe um número de telefone (WhatsApp) válido com DDD.'
       : [...String(pw || '')].length < MIN_PASSWORD ? t('Use at least {0} characters.', MIN_PASSWORD)
       : pw !== again ? t('The two passwords are not the same.')
+      : !termsAccepted ? 'Aceite os Termos de Uso e a Política de Privacidade (LGPD) para continuar.'
       : ''
     if (bad) { setErr(bad); return }
     setBusy(true)
@@ -849,7 +853,7 @@ export function MobileRegisterSheet({
       }
       const u = await registerMobileWithPassword(
         targetUrl,
-        { name: n, password: pw, code: cleanCode, email: mail, phone: tel, requirePhone: true },
+        { name: n, password: pw, code: cleanCode, email: mail, phone: tel, requirePhone: true, termsAccepted: true },
         askAddDeviceData
       )
       rememberStudentNativeMode()
@@ -1055,6 +1059,48 @@ export function MobileRegisterSheet({
             onChange={e => setAgain(e.target.value)}
           />
         </div>
+
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 10,
+            textAlign: 'start',
+            fontSize: 14,
+            lineHeight: 1.45,
+            color: 'rgba(245, 246, 247, 0.85)',
+            cursor: 'pointer'
+          }}
+        >
+          <input
+            type="checkbox"
+            name="terms-accepted"
+            checked={termsAccepted}
+            onChange={e => setTermsAccepted(e.target.checked)}
+            style={{ width: 18, height: 18, marginTop: 2, accentColor: '#D0FF00', flexShrink: 0 }}
+          />
+          <span>
+            Li e concordo com os{' '}
+            <a
+              href={`${RIT_PORTAL_URL || 'https://painel.treinerit.com.br'}/termos`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: '#D0FF00', textDecoration: 'underline' }}
+            >
+              Termos de Uso
+            </a>{' '}
+            e a{' '}
+            <a
+              href={`${RIT_PORTAL_URL || 'https://painel.treinerit.com.br'}/privacidade`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: '#D0FF00', textDecoration: 'underline' }}
+            >
+              Política de Privacidade (LGPD)
+            </a>
+            , autorizando o tratamento dos meus dados de treino, peso e avaliações físicas.
+          </span>
+        </label>
 
         {err && <div role="alert" className="rit-auth-alert">{err}</div>}
 

@@ -31,6 +31,7 @@ import { bindUI } from '../components/ui.jsx'
 
 let host, root
 beforeEach(() => {
+  vi.stubEnv('VITE_FULL_SURFACE', '1')
   mocks.S = { unit: 'kg', workouts: [] }
   mocks.user = null
   mocks.config = null
@@ -42,7 +43,7 @@ beforeEach(() => {
   document.body.appendChild(host)
   root = createRoot(host)
 })
-afterEach(() => { act(() => root.unmount()); host.remove() })
+afterEach(() => { vi.unstubAllEnvs(); act(() => root.unmount()); host.remove() })
 
 const mount = () => act(() => root.render(<ModulesPage />))
 const row = title => [...host.querySelectorAll('.lrow')].find(r => r.querySelector('.lrow-t')?.textContent === title)

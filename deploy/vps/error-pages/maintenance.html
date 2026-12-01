@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#080808">
+<title>Rit — Atualização em andamento</title>
+<style>
+:root{color-scheme:dark;--black:#080808;--card:#111113;--lime:#D0FF00;--white:#FEFFFC;--muted:#8e8e93;--border:rgba(254,255,252,.08);--border-strong:rgba(254,255,252,.13)}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--black);color:var(--white);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body{min-height:100svh;display:flex;flex-direction:column}
+a{color:inherit;text-decoration:none}
+.container{width:100%;max-width:1120px;margin:0 auto;padding:0 24px;position:relative;z-index:2}
+.rit-navbar{position:sticky;top:0;z-index:20;background:rgba(8,8,8,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid rgba(254,255,252,.06);padding:16px 0}
+.rit-navbar-inner{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.rit-brand{display:inline-flex;align-items:center;gap:10px}
+.rit-brand svg{width:38px;height:auto;display:block;flex-shrink:0;overflow:visible}
+.rit-brand span{font-size:20px;font-weight:700;letter-spacing:-.025em;color:var(--white)}
+.nav-pill{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(254,255,252,.04);border:1px solid rgba(254,255,252,.11);font-size:14px;font-weight:600;color:rgba(254,255,252,.88);white-space:nowrap}
+.nav-dot{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 10px rgba(34,197,94,.7);animation:pulse 1.8s ease-in-out infinite;flex-shrink:0}
+.nav-pill.maint .nav-dot{background:#fbbf24;box-shadow:0 0 10px rgba(251,191,36,.7)}
+.rit-hero{position:relative;flex:1;padding:64px 0 56px;overflow:hidden;display:flex;flex-direction:column;justify-content:center}
+.rit-hero-wings{position:absolute;top:-70px;left:50%;transform:translateX(-50%);width:1440px;height:520px;pointer-events:none;z-index:0;background:radial-gradient(320px 210px at 14% 56%,rgba(208,255,0,.24),rgba(208,255,0,.04) 55%,transparent 75%),radial-gradient(320px 210px at 86% 56%,rgba(208,255,0,.24),rgba(208,255,0,.04) 55%,transparent 75%),radial-gradient(520px 260px at 50% 35%,rgba(255,255,255,.04),transparent 70%);filter:blur(8px)}
+.rit-hero-wing-mark{position:absolute;top:48px;width:280px;height:auto;opacity:.08;pointer-events:none;overflow:visible;z-index:1;filter:drop-shadow(0 0 36px rgba(208,255,0,.45))}
+.rit-hero-wing-mark.left{left:-48px;transform:rotate(-12deg) scaleX(-1)}
+.rit-hero-wing-mark.right{right:-48px;transform:rotate(12deg)}
+.rit-hero-center{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;text-align:center}
+.rit-hero-pill{display:inline-flex;align-items:center;gap:10px;padding:8px 18px;border-radius:999px;background:rgba(254,255,252,.03);border:1px solid rgba(254,255,252,.11);color:rgba(254,255,252,.82);font-size:14px;font-weight:500;margin-bottom:24px}
+.pill-dot{width:8px;height:8px;border-radius:50%;background:var(--lime);box-shadow:0 0 12px rgba(208,255,0,.75);animation:pulse 1.6s ease-in-out infinite;flex-shrink:0}
+.rit-hero-title{margin:0 0 18px;max-width:860px;font-size:clamp(34px,5vw,58px);font-weight:700;line-height:1.08;letter-spacing:-.035em;color:var(--white)}
+.rit-hero-sub{margin:0 0 28px;max-width:660px;font-size:clamp(16px,1.4vw,17px);line-height:1.6;color:var(--muted)}
+.custom-banner{display:none;max-width:620px;width:100%;margin:0 0 28px;padding:14px 18px;border-radius:14px;background:rgba(208,255,0,.06);border:1px solid rgba(208,255,0,.22);color:var(--white);font-size:15px;font-weight:500}
+.custom-banner.show{display:block}
+.rit-hero-ctas{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;margin-bottom:52px}
+.btn-lime-glow{display:inline-flex;align-items:center;gap:12px;padding:9px 10px 9px 22px;border:0;border-radius:999px;background:var(--lime);color:var(--black);font-family:inherit;font-size:15px;font-weight:700;letter-spacing:-.01em;cursor:pointer;box-shadow:0 0 32px rgba(208,255,0,.38),0 4px 14px rgba(0,0,0,.45);transition:transform .2s ease,box-shadow .2s ease,opacity .2s ease}
+.btn-lime-glow:hover{transform:translateY(-2px);box-shadow:0 0 44px rgba(208,255,0,.58),0 6px 20px rgba(0,0,0,.55)}
+.btn-lime-glow:disabled{opacity:.7;cursor:wait;transform:none}
+.btn-circle-icon{width:28px;height:28px;border-radius:50%;background:var(--black);color:var(--lime);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.btn-dark-specialist{display:inline-flex;align-items:center;gap:12px;padding:9px 10px 9px 22px;border-radius:999px;background:rgba(16,16,18,.88);border:1px solid var(--border-strong);color:var(--white);font-size:15px;font-weight:600;transition:border-color .2s ease,transform .2s ease}
+.btn-dark-specialist:hover{border-color:rgba(208,255,0,.42);transform:translateY(-2px)}
+.btn-circle-lime{width:28px;height:28px;border-radius:50%;background:var(--lime);color:var(--black);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.bento-grid{position:relative;z-index:2;width:100%;max-width:1040px;margin:0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.bento-card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:24px;display:flex;flex-direction:column;gap:12px;text-align:left}
+.bento-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bento-num{font-size:14px;font-weight:700;letter-spacing:.04em;color:var(--muted)}
+.bento-ico{width:38px;height:38px;border-radius:11px;background:rgba(208,255,0,.1);border:1px solid rgba(208,255,0,.22);color:var(--lime);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.bento-card h2{margin:2px 0 0;font-size:19px;font-weight:600;letter-spacing:-.02em;color:var(--white)}
+.bento-card p{margin:0;font-size:14.5px;line-height:1.55;color:var(--muted)}
+.bento-card p.live-ok{color:var(--lime);font-weight:600}
+.bento-mail{color:var(--white);font-weight:600;text-decoration:underline;text-decoration-color:rgba(208,255,0,.45);text-underline-offset:3px}
+.rit-footer{border-top:1px solid rgba(254,255,252,.06);padding:20px 24px;text-align:center;font-size:12px;color:#71717a}
+@keyframes pulse{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.nav-dot,.pill-dot{animation:none}}
+@media(max-width:860px){.rit-hero{padding:44px 0 40px}.bento-grid{grid-template-columns:1fr}.rit-hero-wing-mark{display:none}}
+</style>
+</head>
+<body>
+<header class="rit-navbar">
+  <div class="container rit-navbar-inner">
+    <a class="rit-brand" href="/" aria-label="Rit">
+      <svg viewBox="88 152 336 218" aria-hidden="true"><path fill="#D0FF00" d="M124 210 L164 171 Q168 168 174 168 L353 168 A53.5 53.5 0 0 1 353 275 L242 275 Q235 275 230 280 L179 327 Q175 331 168 331 L103 331 L192 243 Q197 239 205 239 L342 239 A14.5 14.5 0 0 0 342 210 Z"/><path fill="#D0FF00" d="M240 286 L309 286 L380 354 L317 354 Q311 354 307 350 Z"/></svg>
+      <span>Rit</span>
+    </a>
+    <div class="nav-pill" id="nav-pill"><span class="nav-dot" aria-hidden="true"></span><span id="nav-pill-text">Operação protegida</span></div>
+  </div>
+</header>
+<main class="rit-hero">
+  <div class="rit-hero-wings" aria-hidden="true"></div>
+  <svg class="rit-hero-wing-mark left" viewBox="88 152 336 218" aria-hidden="true"><path fill="#D0FF00" d="M124 210 L164 171 Q168 168 174 168 L353 168 A53.5 53.5 0 0 1 353 275 L242 275 Q235 275 230 280 L179 327 Q175 331 168 331 L103 331 L192 243 Q197 239 205 239 L342 239 A14.5 14.5 0 0 0 342 210 Z"/><path fill="#D0FF00" d="M240 286 L309 286 L380 354 L317 354 Q311 354 307 350 Z"/></svg>
+  <svg class="rit-hero-wing-mark right" viewBox="88 152 336 218" aria-hidden="true"><path fill="#D0FF00" d="M124 210 L164 171 Q168 168 174 168 L353 168 A53.5 53.5 0 0 1 353 275 L242 275 Q235 275 230 280 L179 327 Q175 331 168 331 L103 331 L192 243 Q197 239 205 239 L342 239 A14.5 14.5 0 0 0 342 210 Z"/><path fill="#D0FF00" d="M240 286 L309 286 L380 354 L317 354 Q311 354 307 350 Z"/></svg>
+  <div class="container">
+    <div class="rit-hero-center">
+      <div class="rit-hero-pill"><span class="pill-dot" aria-hidden="true"></span><span id="hero-pill-text">Atualização rápida em andamento</span></div>
+      <h1 class="rit-hero-title">Estamos aplicando uma melhoria rápida no Rit</h1>
+      <p class="rit-hero-sub">Seus treinos, alunos, cargas e faturas estão 100% salvos. Assim que a atualização concluir, esta página reconecta você automaticamente.</p>
+      <div class="custom-banner" id="custom-msg" role="status"></div>
+      <div class="rit-hero-ctas">
+        <button type="button" class="btn-lime-glow" id="retry-btn"><span>Verificar agora</span><span class="btn-circle-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></span></button>
+        <a class="btn-dark-specialist" href="https://wa.me/5591985561302" target="_blank" rel="noopener noreferrer"><span>Falar com Suporte</span><span class="btn-circle-lime" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg></span></a>
+      </div>
+    </div>
+    <section class="bento-grid" aria-label="Garantias durante a atualização">
+      <article class="bento-card">
+        <div class="bento-head"><span class="bento-num">01</span><span class="bento-ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span></div>
+        <h2>Dados 100% preservados</h2>
+        <p>Fichas, histórico de cargas, alunos e faturas permanecem intactos.</p>
+      </article>
+      <article class="bento-card">
+        <div class="bento-head"><span class="bento-num">02</span><span class="bento-ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span></div>
+        <h2>Retorno automático</h2>
+        <p id="status" aria-live="polite">Verificando servidor automaticamente...</p>
+      </article>
+      <article class="bento-card">
+        <div class="bento-head"><span class="bento-num">03</span><span class="bento-ico" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span></div>
+        <h2>Atendimento direto</h2>
+        <p>Precisa falar com a equipe agora? <a class="bento-mail" href="mailto:contato@treinerit.com.br">contato@treinerit.com.br</a> ou WhatsApp.</p>
+      </article>
+    </section>
+  </div>
+</main>
+<footer class="rit-footer">© 2026 RIT Tecnologia · treinerit.com.br</footer>
+<script>
+(function(){
+  var np=document.getElementById('nav-pill'),npt=document.getElementById('nav-pill-text'),hpt=document.getElementById('hero-pill-text'),cb=document.getElementById('custom-msg'),st=document.getElementById('status'),btn=document.getElementById('retry-btn'),pt=null,tt=null,busy=false,left=0;
+  function clearT(){if(pt){clearTimeout(pt);pt=null}if(tt){clearInterval(tt);tt=null}}
+  function count(s,p){
+    clearT();left=s;st.className='';st.textContent=p+' (próxima checagem em '+left+'s)...';
+    tt=setInterval(function(){left=Math.max(0,left-1);if(left>0)st.textContent=p+' (próxima checagem em '+left+'s)...'},1000);
+    pt=setTimeout(function(){check(false)},s*1000);
+  }
+  function showMsg(m){if(m){cb.textContent=m;cb.className='custom-banner show'}else{cb.textContent='';cb.className='custom-banner'}}
+  function checkHealth(){
+    return fetch('/api/health',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(d){
+      if(d&&d.ok===true){clearT();st.className='live-ok';st.textContent='Sistema online! Reconectando...';setTimeout(function(){location.reload()},450);return}
+      throw 0;
+    }).catch(function(){count(5,'Verificando servidor automaticamente')});
+  }
+  function check(manual){
+    if(busy)return;busy=true;btn.disabled=true;
+    if(manual){clearT();st.className='';st.textContent='Verificando disponibilidade agora...'}
+    fetch('/__rit_maintenance.json',{cache:'no-store'}).then(function(r){return r.ok?r.json():{active:false}}).catch(function(){return{active:false}}).then(function(m){
+      if(m&&m.active===true){
+        np.className='nav-pill maint';npt.textContent='Manutenção programada';hpt.textContent='Manutenção programada';
+        showMsg(typeof m.message==='string'?m.message:'');count(10,'Aguardando conclusão da manutenção');return null;
+      }
+      np.className='nav-pill';npt.textContent='Operação protegida';hpt.textContent='Atualização rápida em andamento';
+      showMsg('');return checkHealth();
+    }).finally(function(){busy=false;btn.disabled=false});
+  }
+  btn.addEventListener('click',function(){check(true)});
+  check(false);
+})();
+</script>
+</body>
+</html>

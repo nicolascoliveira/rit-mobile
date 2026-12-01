@@ -236,19 +236,20 @@ test('2 & 3. Academia suspended não auto-reativa via PIX e tenant active com ne
     assert.equal(suspAccess.billingOnly, false);
     assert.equal(suspAccess.reason, 'suspended');
 
-    // Tenant active com nextBillingAt vencido deve entrar em past_due/billingOnly
+    // Tenant active com nextBillingAt vencido há > 15 dias (D+17) deve entrar em past_due/billingOnly (hard_blocked)
     createTenant(dir, {
       id: 'gymexp',
       name: 'Gym Expired Active',
       planId: 'starter',
       status: 'active',
-      nextBillingAt: new Date(Date.now() - 120_000).toISOString(),
+      nextBillingAt: new Date(Date.now() - 17 * 86400000).toISOString(),
       ownerEmail: 'exp@test.com'
     });
     const expState = getTenantAccessState(dir, 'gymexp');
     assert.equal(expState.blocked, true);
     assert.equal(expState.billingOnly, true);
     assert.equal(expState.reason, 'past_due');
+    assert.equal(expState.accessStage, 'hard_blocked');
   } finally {
     cleanupTempDir(dir);
   }
@@ -394,7 +395,7 @@ test('4, 5, 8 & HTTP. Checkout capacity (422), register accountType vs planId (4
     name: 'Gym Http Exp',
     planId: 'starter',
     status: 'active',
-    nextBillingAt: new Date(Date.now() - 60_000).toISOString(),
+    nextBillingAt: new Date(Date.now() - 17 * 86400000).toISOString(),
     ownerName: expiredOwner.name,
     ownerEmail: expiredOwner.email
   });
@@ -443,7 +444,8 @@ test('4, 5, 8 & HTTP. Checkout capacity (422), register accountType vs planId (4
       gymName: 'Mismatch Gym',
       ownerName: 'Gestor',
       email: 'mismatch1@test.com',
-      password: 'StrongPassword123!'
+      password: 'StrongPassword123!',
+      termsAccepted: true
     }
   });
   assert.equal(mismatchGym.status, 422);
@@ -457,7 +459,8 @@ test('4, 5, 8 & HTTP. Checkout capacity (422), register accountType vs planId (4
       gymName: 'Personal Studio',
       ownerName: 'Personal',
       email: 'mismatch2@test.com',
-      password: 'StrongPassword123!'
+      password: 'StrongPassword123!',
+      termsAccepted: true
     }
   });
   assert.equal(mismatchPersonal.status, 422);
@@ -471,7 +474,8 @@ test('4, 5, 8 & HTTP. Checkout capacity (422), register accountType vs planId (4
       gymName: 'Lucas Personal',
       ownerName: 'Lucas Personal',
       email: 'lucas.personal@test.com',
-      password: 'StrongPassword123!'
+      password: 'StrongPassword123!',
+      termsAccepted: true
     }
   });
   assert.ok(validPersonalReg.status === 200 || validPersonalReg.status === 201);

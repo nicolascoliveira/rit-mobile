@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createSaasRoutes } from '../saas-routes.js';
 import { createTenant } from '../tenants.js';
+import { closeSqliteInstance } from '../sqlite.js';
 import { boundPort } from './helpers.mjs';
 
 const API_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -60,6 +61,7 @@ test('SaaS Routes: public branding endpoint and manager branding update', async 
     assert.equal(resOk.status, 200);
     assert.equal(resOk.data.branding.gymName, 'Alpha Prime');
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -116,6 +118,7 @@ test('SaaS Routes: Super Admin creates tenant with owner account, suspends and m
     assert.equal(resOv.status, 200);
     assert.equal(resOv.data.metrics.suspendedGyms, 1);
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -163,6 +166,7 @@ test('SaaS Routes: Gym tenant isolation, student enrollment, catalogue search an
     assert.equal(resDetail.data.state.routines.length, 1);
     assert.deepEqual(resDetail.data.state.week['1'], [resPresc.data.routine.id]);
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -202,6 +206,7 @@ test('SaaS Routes: SAAS_DEMO is strictly opt-in (blocked by default, enabled onl
   } finally {
     if (prevDemo === undefined) delete process.env.SAAS_DEMO;
     else process.env.SAAS_DEMO = prevDemo;
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -273,6 +278,7 @@ test('SaaS Routes: Homonymous students across different gyms do not collide', as
     assert.equal(loginAlpha.status, 200);
     assert.equal(loginAlpha.data.user.tenantId, 'alpha');
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -456,6 +462,7 @@ test('SaaS Routes: WhatsApp Evolution API status check and test notification dis
     assert.ok(intercepted.url.includes('/message/sendText/'));
   } finally {
     globalThis.fetch = origFetch;
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -509,6 +516,7 @@ test('SaaS Security: strict tenant isolation blocks cross-tenant IDOR and simula
     assert.equal(resSim.status, 403);
     assert.ok(resSim.data.error.includes('demonstração'));
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -624,6 +632,7 @@ test('SaaS Routes security: privilege escalation blocked, public branding zero-l
     );
     assert.equal(resWaDisc.status, 403);
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -761,6 +770,7 @@ test('B2B password policy enforces >= 10 chars, blocks common passwords, and gen
     }, resPutOkTeam);
     assert.equal(resPutOkTeam.status, 200);
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -802,6 +812,7 @@ test('SaaS Routes: Catalogue pagination (offset/hasMore/ranking) and trainer tem
     assert.equal(importRes.data.added, 0);
     assert.ok(importRes.data.total >= 20);
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -906,6 +917,7 @@ test('Etapa 3: gym_owner nunca recebe evolutionApiKey em rotas HTTP, branding na
     globalThis.fetch = origFetch;
     if (origEnvKey === undefined) delete process.env.EVOLUTION_API_KEY;
     else process.env.EVOLUTION_API_KEY = origEnvKey;
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });
@@ -1171,6 +1183,7 @@ test('Etapa 6: student-only guards, assignedTrainerId active-staff validation, r
       assert.equal(rLegacyPrescribe.status, 403);
     }
   } finally {
+    closeSqliteInstance(env.tmpDir);
     fs.rmSync(env.tmpDir, { recursive: true, force: true });
   }
 });

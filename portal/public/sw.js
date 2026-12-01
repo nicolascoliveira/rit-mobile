@@ -14,12 +14,14 @@ const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_URLS = [
   OFFLINE_URL,
+  '/offline.js',
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
   '/apple-touch-icon.png',
   '/favicon.png',
-  '/rit-logo.png'
+  '/rit-logo.png',
+  '/rit-logo-light.png'
 ];
 
 const isValidCacheableResponse = res => {

@@ -62,7 +62,12 @@ import {
   maskEmailAddress,
   maskPhoneNumber,
   isEmailDeliveryConfigured,
-  dispatchDualChannelVerification
+  dispatchDualChannelVerification,
+  sendB2bWelcomeEmail,
+  sendB2bSubscriptionCanceledEmail,
+  sendStudentWelcomeInviteEmail,
+  sendStaffWelcomeEmail,
+  sendPasswordChangedEmail
 } from './email.js';
 import { scheduleWebhookFlush } from './webhook-worker.js';
 import { HASH_RE, MediaError } from './media.js';
@@ -148,6 +153,9 @@ import {
 import {
   createPixPayment,
   getPayment,
+  createRecurringSubscription,
+  getRecurringSubscription,
+  cancelRecurringSubscription,
   verifyWebhookSignature,
   isMercadoPagoConfigured,
   isPixSimulationAllowed
@@ -193,6 +201,13 @@ export const EQ_LABELS_PT = {
 let _catalogueCache = null;
 const foldSearch = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
+const FEATURED_GYM_EXERCISE_IDS = [
+  '0025', '0289', '0314', '0188', '0043', '0739', '0585', '0599', '0586', '0085',
+  '0597', '0598', '0198', '0861', '0293', '0405', '0603', '0334', '0203', '0031',
+  '0294', '0313', '0200', '0201', '0060', '0605', '0594', '0274', '0463', '1163'
+];
+const FEATURED_RANK = new Map(FEATURED_GYM_EXERCISE_IDS.map((id, i) => [id, i]));
+
 export function getCatalogueIndex() {
   if (_catalogueCache) return _catalogueCache;
   let ptMap = {};
@@ -225,6 +240,7 @@ export function getCatalogueIndex() {
       eq: ex.eq,
       eqLabel,
       tier: idx < 1240 ? 1 : (idx < 4549 ? 2 : 3),
+      featuredRank: FEATURED_RANK.has(ex.id) ? FEATURED_RANK.get(ex.id) : 9999,
       instructions: Array.isArray(pt?.instructions) ? pt.instructions.slice(0, 5) : [],
       thumb: `/exercise-media/still/${ex.id}.webp`,
       _f: foldSearch(displayName),
@@ -238,7 +254,7 @@ export function getCatalogueIndex() {
 }
 
 function toPublicExercise(it) {
-  const { _q, _f, ...rest } = it;
+  const { _q, _f, featuredRank, ...rest } = it;
   return rest;
 }
 
@@ -555,11 +571,313 @@ export async function ensureSaasDemoSeed({ dataDir, db, saveDb, stateOps }) {
   return { alreadySeeded: false, tenants: demoGyms.length };
 }
 
+function resolvePaidInvoiceYearMonth(inv) {
+  if (!inv || inv.status !== 'paid') return null;
+  if (inv.paidAt !== undefined && inv.paidAt !== null && inv.paidAt !== '') {
+    const ms = typeof inv.paidAt === 'number' ? inv.paidAt : Date.parse(String(inv.paidAt));
+    if (Number.isFinite(ms)) return new Date(ms).toISOString().slice(0, 7);
+  }
+  if (typeof inv.refMonth === 'string' && /^\d{4}-\d{2}$/.test(inv.refMonth.trim())) {
+    return inv.refMonth.trim();
+  }
+  if (inv.createdAt !== undefined && inv.createdAt !== null && inv.createdAt !== '') {
+    const ms = typeof inv.createdAt === 'number' ? inv.createdAt : Date.parse(String(inv.createdAt));
+    if (Number.isFinite(ms)) return new Date(ms).toISOString().slice(0, 7);
+  }
+  return null;
+}
+
+function resolveInvoiceAmountBrl(inv) {
+  if (!inv) return 0;
+  if (inv.amount !== undefined && inv.amount !== null && Number.isFinite(Number(inv.amount))) {
+    return Number(inv.amount);
+  }
+  const cents = Number(inv.amountCents ?? inv.amount_cents ?? 0);
+  return Number.isFinite(cents) ? Math.round((cents / 100) * 100) / 100 : 0;
+}
+
+export function computeSuperAdminOverview({
+  tenants = [],
+  plans = [],
+  users = [],
+  sessions = [],
+  auditEvents = [],
+  paidInvoicesRows = [],
+  getAccessState = null,
+  getGymStudents = null,
+  nowMs = Date.now()
+} = {}) {
+  const safeTenants = Array.isArray(tenants) ? tenants : [];
+  const safePlans = Array.isArray(plans) ? plans : [];
+  const safeUsers = Array.isArray(users) ? users : [];
+  const safeSessions = Array.isArray(sessions) ? sessions : [];
+  const safeAudit = Array.isArray(auditEvents) ? auditEvents : [];
+
+  const thirtyDaysAgoMs = nowMs - 30 * 86400000;
+  const sevenDaysAgoMs = nowMs - 7 * 86400000;
+  const thirtyDaysAgo = new Date(thirtyDaysAgoMs).toISOString().slice(0, 10);
+
+  let activeMrr = 0;
+  let atRiskMrr = 0;
+  let activeGyms = 0;
+  let trialGyms = 0;
+  let pastDueGyms = 0;
+  let softLockedGyms = 0;
+  let suspendedGyms = 0;
+  let churned30dCount = 0;
+  let convertedPaidGyms = 0;
+  let churnedWithoutPaidCount = 0;
+
+  let totalStudents = 0;
+  let activeStudents30d = 0;
+  let wauStudents = 0;
+  let totalTrainers = 0;
+  let totalWorkoutsLogged = 0;
+  let workoutsLast30d = 0;
+  let liveTrainingNow = 0;
+
+  let withStudentCount = 0;
+  let withRoutineCount = 0;
+  let withWorkout7dCount = 0;
+
+  const activeTrainerIds7d = new Set();
+  for (const s of safeSessions) {
+    const uid = s?.uid || s?.userId;
+    if (!uid) continue;
+    const ts = Date.parse(String(s.lastUsed || s.created || '')) || Number(s.lastUsedAt || s.createdAt || 0);
+    if (Number.isFinite(ts) && ts >= sevenDaysAgoMs) activeTrainerIds7d.add(uid);
+  }
+  for (const ev of safeAudit) {
+    const uid = ev?.uid || ev?.userId || ev?.actorId;
+    if (!uid) continue;
+    const ts = typeof ev.t === 'number' ? ev.t : Date.parse(String(ev.t || ev.at || ''));
+    if (Number.isFinite(ts) && ts >= sevenDaysAgoMs) activeTrainerIds7d.add(uid);
+  }
+  for (const u of safeUsers) {
+    if (!u || u.disabled || !isTrainerOrAdmin(u) || u.saasRole === 'superadmin') continue;
+    const ts = Math.max(
+      Date.parse(String(u.lastLoginAt || u.lastSeenAt || '')) || 0,
+      Number(u.lastPull || 0) || 0
+    );
+    if (ts >= sevenDaysAgoMs) activeTrainerIds7d.add(u.id);
+  }
+
+  const expiringTrials = [];
+
+  const enrichedTenants = safeTenants.map(t => {
+    const access = typeof getAccessState === 'function' ? getAccessState(t) : null;
+    const stage = access?.accessStage || 'active';
+    const isSoftLocked = t.status === 'active' && (stage === 'soft_locked' || stage === 'hard_blocked');
+    const isPastDue = t.status === 'past_due';
+    const isAtRiskMrr = isPastDue || isSoftLocked;
+    const isHealthyActive = t.status === 'active' && !isAtRiskMrr;
+    const isChurned = t.status === 'suspended' || t.status === 'cancelled';
+
+    const tenantMrr = Number(t.mrr || 0);
+    if (isHealthyActive) {
+      activeGyms++;
+      activeMrr += tenantMrr;
+    } else if (isAtRiskMrr) {
+      pastDueGyms++;
+      if (isSoftLocked) softLockedGyms++;
+      atRiskMrr += tenantMrr;
+    } else if (t.status === 'trial') {
+      trialGyms++;
+    } else if (isChurned) {
+      suspendedGyms++;
+    }
+
+    if (isChurned || t.canceledAt) {
+      const churnTs = Date.parse(String(t.canceledAt || t.suspendedAt || t.updatedAt || ''));
+      if (Number.isFinite(churnTs) && churnTs >= thirtyDaysAgoMs) {
+        churned30dCount++;
+      }
+    }
+
+    const hasPaidInvoice = (t.invoices || []).some(inv => inv?.status === 'paid');
+    if (isHealthyActive || isAtRiskMrr || hasPaidInvoice) {
+      convertedPaidGyms++;
+    } else if (isChurned) {
+      churnedWithoutPaidCount++;
+    }
+
+    if (t.status === 'trial' && t.trialEndsAt) {
+      const endMs = Date.parse(String(t.trialEndsAt));
+      if (Number.isFinite(endMs)) {
+        const daysLeft = Math.ceil((endMs - nowMs) / 86400000);
+        if (daysLeft <= 4) {
+          expiringTrials.push({
+            id: t.id,
+            name: t.name,
+            ownerName: t.ownerName || '',
+            ownerEmail: t.ownerEmail || '',
+            phone: t.phone || '',
+            planName: t.planName || '',
+            trialEndsAt: t.trialEndsAt,
+            daysLeft
+          });
+        }
+      }
+    }
+
+    const gymStudents = typeof getGymStudents === 'function' ? getGymStudents(t) : [];
+    const active30 = gymStudents.filter(s => (s.workoutsLast30d || 0) > 0).length;
+    const active7 = gymStudents.filter(s => (s.workoutsLast7d || 0) > 0).length;
+    const withRoutine = gymStudents.filter(s => (s.routineCount || 0) > 0).length;
+    const atRisk = gymStudents.filter(s => s.churnStatus === 'critical' || s.churnStatus === 'warning').length;
+    const wTotal = gymStudents.reduce((acc, s) => acc + (s.workoutCount || 0), 0);
+    const w30 = gymStudents.reduce((acc, s) => acc + (s.workoutsLast30d || 0), 0);
+    const w7 = gymStudents.reduce((acc, s) => acc + (s.workoutsLast7d || 0), 0);
+    const liveCount = gymStudents.filter(s => s.trainingNow).length;
+
+    if (gymStudents.length >= 1) withStudentCount++;
+    if (withRoutine >= 1) withRoutineCount++;
+    if (w7 >= 1) withWorkout7dCount++;
+
+    // Atribui prescrições recentes (7d) aos treinadores da unidade para o WAU de treinadores
+    const tenantStaff = safeUsers.filter(
+      u => u && !u.disabled && (u.tenantId || 'default') === t.id && isTrainerOrAdmin(u) && u.saasRole !== 'superadmin'
+    );
+    for (const st of gymStudents) {
+      if ((st.lastPrescribedAt || 0) >= sevenDaysAgoMs) {
+        if (st.assignedTrainerId) activeTrainerIds7d.add(st.assignedTrainerId);
+        else if (tenantStaff.length === 1) activeTrainerIds7d.add(tenantStaff[0].id);
+      }
+    }
+
+    totalStudents += gymStudents.length;
+    activeStudents30d += active30;
+    wauStudents += active7;
+    totalTrainers += Number(t.trainerCount || 0);
+    totalWorkoutsLogged += wTotal;
+    workoutsLast30d += w30;
+    liveTrainingNow += liveCount;
+
+    return {
+      ...t,
+      accessStage: stage,
+      isAtRiskMrr,
+      studentCount: gymStudents.length,
+      activeStudents30d: active30,
+      activeStudents7d: active7,
+      atRiskCount: atRisk,
+      workoutCount: wTotal,
+      workoutsLast30d: w30,
+      workoutsLast7d: w7,
+      liveTrainingNow: liveCount
+    };
+  });
+
+  expiringTrials.sort((a, b) => Date.parse(a.trialEndsAt) - Date.parse(b.trialEndsAt));
+  for (const et of expiringTrials) {
+    const match = enrichedTenants.find(t => t.id === et.id);
+    if (match) et.studentCount = match.studentCount;
+  }
+
+  const wauTrainers = safeUsers.filter(
+    u => u && !u.disabled && isTrainerOrAdmin(u) && u.saasRole !== 'superadmin' && activeTrainerIds7d.has(u.id)
+  ).length;
+
+  // Série histórica de MRR dos últimos 6 meses a partir de faturas saas_invoices efetivamente pagas
+  const paidById = new Map();
+  for (const row of (Array.isArray(paidInvoicesRows) ? paidInvoicesRows : [])) {
+    if (!row || row.status !== 'paid') continue;
+    paidById.set(row.id || `row_${paidById.size}`, row);
+  }
+  for (const t of safeTenants) {
+    for (const inv of (t.invoices || [])) {
+      if (!inv || inv.status !== 'paid') continue;
+      const key = inv.id || `${t.id}_${inv.refMonth}_${inv.paidAt}`;
+      if (!paidById.has(key)) paidById.set(key, inv);
+    }
+  }
+
+  const paidByMonth = new Map();
+  for (const inv of paidById.values()) {
+    const ym = resolvePaidInvoiceYearMonth(inv);
+    if (!ym) continue;
+    const amt = resolveInvoiceAmountBrl(inv);
+    paidByMonth.set(ym, Math.round(((paidByMonth.get(ym) || 0) + amt) * 100) / 100);
+  }
+
+  const nowDate = new Date(nowMs);
+  const mrrSeries = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(nowDate.getFullYear(), nowDate.getMonth() - i, 1);
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    mrrSeries.push({ label: ym, value: paidByMonth.get(ym) || 0 });
+  }
+
+  const totalGyms = enrichedTenants.length;
+  const pctOfGyms = n => (totalGyms > 0 ? Math.round((n / totalGyms) * 1000) / 10 : 0);
+  const churnBase = activeGyms + pastDueGyms + churned30dCount;
+  const churn30dPct = churnBase > 0 ? Math.round((churned30dCount / churnBase) * 1000) / 10 : 0;
+  const trialConversionBase = convertedPaidGyms + trialGyms + churnedWithoutPaidCount;
+  const trialConversionPct = trialConversionBase > 0 ? Math.round((convertedPaidGyms / trialConversionBase) * 1000) / 10 : 0;
+
+  const planBreakdown = safePlans.map(p => {
+    const count = enrichedTenants.filter(t => t.planId === p.id).length;
+    const revenue = enrichedTenants
+      .filter(t => t.planId === p.id && (t.status === 'active' || t.status === 'past_due'))
+      .reduce((s, t) => s + Number(t.mrr || 0), 0);
+    return { id: p.id, name: p.name, count, revenue, priceMonthly: p.priceMonthly };
+  });
+
+  const recentInvoices = enrichedTenants
+    .flatMap(t => (t.invoices || []).map(inv => ({ ...inv, tenantId: t.id, tenantName: t.name })))
+    .sort((a, b) => String(b.paidAt || b.createdAt || b.refMonth).localeCompare(String(a.paidAt || a.createdAt || a.refMonth)))
+    .slice(0, 25);
+
+  return {
+    metrics: {
+      mrr: activeMrr,
+      activeMrr,
+      atRiskMrr,
+      totalPortfolioMrr: activeMrr + atRiskMrr,
+      arr: activeMrr * 12,
+      totalGyms,
+      activeGyms,
+      trialGyms,
+      pastDueGyms,
+      softLockedGyms,
+      suspendedGyms,
+      churn30dCount: churned30dCount,
+      churn30dPct,
+      convertedPaidGyms,
+      trialConversionPct,
+      wauStudents,
+      wauTrainers,
+      totalStudents,
+      activeStudents30d,
+      totalTrainers,
+      totalWorkoutsLogged,
+      workoutsLast30d,
+      liveTrainingNow,
+      thirtyDaysAgo
+    },
+    activationFunnel: {
+      totalGyms,
+      withStudentCount,
+      withStudentPct: pctOfGyms(withStudentCount),
+      withRoutineCount,
+      withRoutinePct: pctOfGyms(withRoutineCount),
+      withWorkout7dCount,
+      withWorkout7dPct: pctOfGyms(withWorkout7dCount)
+    },
+    expiringTrials,
+    mrrSeries,
+    planBreakdown,
+    tenants: enrichedTenants,
+    recentInvoices
+  };
+}
+
 export function createSaasRoutes({
   json,
   readBody,
   readRawBody = null,
   readSession,
+  readExportSession = null,
   isAdmin,
   db,
   saveDb,
@@ -593,6 +911,7 @@ export function createSaasRoutes({
   };
   const recentPrescriptionPushByStudent = new Map();
   const manualWaBurst = createWindow({ max: 30, windowMs: 10 * 60_000 });
+  const churnBatchBurst = createWindow({ max: 5, windowMs: 10 * 60_000 });
   const manualWaTestBurst = createWindow({ max: 10, windowMs: 10 * 60_000 });
   const shouldEchoDevOtp = () => (
     process.env.NODE_ENV !== 'production' &&
@@ -1004,6 +1323,14 @@ export function createSaasRoutes({
       : list
   );
 
+  const isTrialUsingCentralWhatsapp = tenant => {
+    if (!tenant || tenant.status !== 'trial') return false;
+    const evoSettings = tenant.id ? resolveTenantEvolutionSettings(dataDir, tenant.id) : null;
+    const evoUrl = String(evoSettings?.evolutionUrl || tenant.settings?.evolutionUrl || '').trim();
+    const evoInst = String(evoSettings?.evolutionInstance || tenant.settings?.evolutionInstance || '').trim();
+    return !(evoUrl && evoInst);
+  };
+
   const requireTenantStudent = (req, res, ctx, studentId, auditTag = 'student-target') => {
     const target = db.users.find(
       u => u.id === studentId && (ctx.superUser && ctx.tenantId === 'default' ? true : u.tenantId === ctx.tenantId)
@@ -1044,8 +1371,13 @@ export function createSaasRoutes({
    * - Super Admin pode inspecionar qualquer academia enviando `x-tenant-id` ou `?tenant=`.
    * - Gestor/Professor de academia fica estritamente isolado no seu `user.tenantId`.
    */
-  const requireGymContext = (req, res, { managerOnly = false } = {}) => {
-    const user = readSession(req);
+  const requireGymContext = (req, res, {
+    managerOnly = false,
+    allowWhenSoftLocked = false,
+    allowWhenBlocked = false,
+    sessionReader = readSession
+  } = {}) => {
+    const user = sessionReader(req);
     if (!user) {
       json(res, 401, { error: 'not signed in' });
       return null;
@@ -1070,7 +1402,7 @@ export function createSaasRoutes({
 
     if (!superUser) {
       const access = getTenantAccessState(dataDir, tenantId);
-      if (access.blocked) {
+      if (access.blocked && !allowWhenBlocked) {
         const msg = access.reason === 'trial_expired'
           ? 'O período de degustação desta academia expirou. Regularize a assinatura via PIX para reativar.'
           : access.reason === 'past_due'
@@ -1080,7 +1412,21 @@ export function createSaasRoutes({
           error: msg,
           code: access.reason === 'trial_expired' ? 'trial-expired' : (access.reason === 'past_due' ? 'past-due' : 'tenant-suspended'),
           billingRequired: access.billingOnly,
-          blockReason: access.reason
+          blockReason: access.reason,
+          accessStage: access.accessStage || 'hard_blocked',
+          daysOverdue: access.daysOverdue || 0
+        });
+        return null;
+      }
+      const method = String(req.method || 'GET').toUpperCase();
+      const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+      if (isMutation && !allowWhenSoftLocked && (access.readOnly || access.accessStage === 'soft_locked')) {
+        json(res, 402, {
+          error: 'Conta em modo somente leitura por pendência financeira. Regularize a assinatura para voltar a editar dados.',
+          code: 'tenant-soft-locked',
+          billingRequired: true,
+          accessStage: access.accessStage || 'soft_locked',
+          daysOverdue: access.daysOverdue || 0
         });
         return null;
       }
@@ -1117,10 +1463,26 @@ export function createSaasRoutes({
     return { ...result, sent: Boolean(result.ok && !result.skipped) };
   }
 
+  const getPublicPlatformLegalInfo = storePlatform => ({
+    ...(storePlatform || {}),
+    legalEntityName: String(process.env.LEGAL_ENTITY_NAME || '').trim() || 'TreinerIT — Plataforma de Gestão de Treinos',
+    legalTaxId: String(process.env.LEGAL_TAX_ID || '').trim(),
+    legalCityUf: String(process.env.LEGAL_CITY_UF || '').trim(),
+    legalDpoEmail: String(process.env.LEGAL_DPO_EMAIL || '').trim() || storePlatform?.supportEmail || 'contato@treinerit.com.br'
+  });
+
   return {
     /* =====================================================================
      * 1. AUTENTICAÇÃO B2B, BOOTSTRAP & CATÁLOGO DE EXERCÍCIOS
      * ===================================================================== */
+    'GET /api/saas/public/platform': async (req, res) => {
+      const store = loadSaasStore(dataDir);
+      json(res, 200, {
+        ok: true,
+        platform: getPublicPlatformLegalInfo(store.platform)
+      });
+    },
+
     'GET /api/saas/bootstrap': async (req, res) => {
       const store = loadSaasStore(dataDir);
       const tenants = listTenants(dataDir, db);
@@ -1133,7 +1495,7 @@ export function createSaasRoutes({
 
       json(res, 200, {
         ok: true,
-        platform: store.platform,
+        platform: getPublicPlatformLegalInfo(store.platform),
         hasSuperAdmin,
         setupTokenRequired,
         setupDisabled,
@@ -1329,15 +1691,14 @@ export function createSaasRoutes({
 
         const phone = String(body?.phone || '').trim().slice(0, 40);
         const city = String(body?.city || '').trim().slice(0, 80);
-        if (body?.termsAccepted === false) {
+        if (body?.termsAccepted !== true) {
           return replyJson(res, 400, {
             error: 'É necessário aceitar os Termos de Uso e a Política de Privacidade (LGPD) para criar a conta.',
-            code: 'terms-required'
+            code: 'terms-acceptance-required'
           });
         }
-        const termsAcceptedAt = typeof body?.termsAcceptedAt === 'string' && body.termsAcceptedAt.trim()
-          ? body.termsAcceptedAt.trim().slice(0, 40)
-          : null;
+        const termsAcceptedAt = new Date().toISOString();
+        const termsVersion = '2026-11-v2';
 
         // Pre-check rápido antes de gastar CPU com scrypt
         if (db.users.some(u => normalizeEmail(u.email || '') === email)) {
@@ -1394,7 +1755,8 @@ export function createSaasRoutes({
               role: 'trainer',
               owner: true,
               phone,
-              ...(termsAcceptedAt ? { termsAcceptedAt } : {}),
+              termsAcceptedAt,
+              termsVersion,
               createdAt: nowIso,
               pw: { h: pwHash, set: nowIso },
               sv: 1
@@ -1442,6 +1804,15 @@ export function createSaasRoutes({
           user: result.ownerUser,
           msg: `${result.createdTenant.id}:${accountType}:${plan.id}`
         });
+
+        if (result.ownerUser?.email && isEmailDeliveryConfigured()) {
+          void sendB2bWelcomeEmail({
+            to: result.ownerUser.email,
+            ownerName: result.ownerUser.name,
+            gymName: result.createdTenant.name,
+            portalUrl: process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || 'https://painel.treinerit.com.br'
+          }).catch(() => {});
+        }
 
         const token = makeSession ? makeSession(result.ownerUser, 'b') : null;
         return replyJson(res, 201, {
@@ -1562,9 +1933,14 @@ export function createSaasRoutes({
       const tenant = target.tenantId ? getTenant(dataDir, target.tenantId) : null;
       const safeTenant = sanitizeTenantForRole(tenant, isSuperAdmin(target) || isGymManagerOrOwner(target));
       const billingOnly = Boolean(loginAccess?.blocked && loginAccess.billingOnly);
-      if (safeTenant && loginAccess?.blocked) {
-        safeTenant.accessBlocked = true;
-        safeTenant.blockReason = loginAccess.reason;
+      if (safeTenant && loginAccess) {
+        if (loginAccess.blocked) {
+          safeTenant.accessBlocked = true;
+          safeTenant.blockReason = loginAccess.reason;
+        }
+        safeTenant.accessStage = loginAccess.accessStage || 'active';
+        safeTenant.daysOverdue = loginAccess.daysOverdue || 0;
+        safeTenant.tenantReadOnly = Boolean(loginAccess.readOnly);
       }
       audit(req, 'saas.login.ok', { user: target });
 
@@ -1574,6 +1950,9 @@ export function createSaasRoutes({
         user: saasPublicUser(target, isAdmin),
         tenant: safeTenant,
         billingOnly,
+        accessStage: loginAccess?.accessStage || 'active',
+        daysOverdue: loginAccess?.daysOverdue || 0,
+        tenantReadOnly: Boolean(loginAccess?.readOnly),
         ...(loginAccess?.blocked ? { accessBlocked: true, blockReason: loginAccess.reason } : {}),
         plans: listSaasPlans(dataDir)
       }, sessionCookie ? { 'Set-Cookie': sessionCookie(target) } : undefined);
@@ -1665,6 +2044,17 @@ export function createSaasRoutes({
       }
 
       audit(req, 'saas.password.reset', { user });
+      if (user.email && isEmailDeliveryConfigured()) {
+        const userTenant = user.tenantId ? getTenant(dataDir, user.tenantId) : null;
+        void sendPasswordChangedEmail({
+          to: user.email,
+          userName: user.name,
+          tenantName: userTenant?.name || 'Rit',
+          changedAt: nowIso,
+          accountType: 'b2b',
+          portalUrl: process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || 'https://painel.treinerit.com.br'
+        }).catch(() => {});
+      }
       const token = makeSession ? makeSession(user, 'b') : 'dev-token-' + user.id;
       const tenant = user.tenantId ? getTenant(dataDir, user.tenantId) : null;
       const safeTenant = sanitizeTenantForRole(tenant, isGymManagerOrOwner(user));
@@ -1740,9 +2130,14 @@ export function createSaasRoutes({
       const tenant = activeTenantId ? getTenant(dataDir, activeTenantId) : null;
       const safeTenant = sanitizeTenantForRole(tenant, superUser || isGymManagerOrOwner(user));
       const billingOnly = Boolean(!superUser && access?.blocked && access.billingOnly);
-      if (safeTenant && access?.blocked) {
-        safeTenant.accessBlocked = true;
-        safeTenant.blockReason = access.reason;
+      if (safeTenant && !superUser && access) {
+        if (access.blocked) {
+          safeTenant.accessBlocked = true;
+          safeTenant.blockReason = access.reason;
+        }
+        safeTenant.accessStage = access.accessStage || 'active';
+        safeTenant.daysOverdue = access.daysOverdue || 0;
+        safeTenant.tenantReadOnly = Boolean(access.readOnly);
       }
 
       json(res, 200, {
@@ -1750,6 +2145,9 @@ export function createSaasRoutes({
         user: saasPublicUser(user, isAdmin),
         tenant: safeTenant,
         billingOnly,
+        accessStage: (!superUser && access?.accessStage) ? access.accessStage : 'active',
+        daysOverdue: (!superUser && access?.daysOverdue) ? access.daysOverdue : 0,
+        tenantReadOnly: Boolean(!superUser && access?.readOnly),
         ...(access?.blocked ? { accessBlocked: true, blockReason: access.reason } : {}),
         impersonating: Boolean(superUser && activeTenantId),
         plans: listSaasPlans(dataDir)
@@ -1870,6 +2268,14 @@ export function createSaasRoutes({
           const scoreB = (b._f.startsWith(q) ? 0 : b._f.includes(q) ? 1 : 2) * 100 + b.tier * 10 + Math.min(40, b.name.length);
           return scoreA - scoreB;
         });
+      } else if (filtered.length > 1) {
+        filtered.sort((a, b) => {
+          const customDiff = (a.tenantCustom ? 0 : 1) - (b.tenantCustom ? 0 : 1);
+          if (customDiff !== 0) return customDiff;
+          const rankDiff = (a.featuredRank ?? 9999) - (b.featuredRank ?? 9999);
+          if (rankDiff !== 0) return rankDiff;
+          return (a.tier ?? 3) - (b.tier ?? 3);
+        });
       }
 
       const page = filtered.slice(offset, offset + limit).map(toPublicExercise);
@@ -1980,110 +2386,54 @@ export function createSaasRoutes({
       const tenants = listTenants(dataDir, db);
       const stateStorageDir = stateOps ? dataDir : dataDir;
       const nowMs = Date.now();
-      const thirtyDaysAgo = new Date(nowMs - 30 * 86400000).toISOString().slice(0, 10);
+      const auditEvents = typeof auditReader === 'function' ? auditReader(500) : [];
+      let paidInvoicesRows = [];
+      try {
+        const inst = getSqliteInstance(dataDir);
+        const rows = inst?.db
+          ?.prepare("SELECT id, tenant_id, amount_cents, status, paid_at, created_at, data FROM saas_invoices WHERE status = 'paid'")
+          ?.all();
+        if (Array.isArray(rows)) {
+          paidInvoicesRows = rows.map(r => {
+            let parsed = {};
+            try { parsed = r.data ? JSON.parse(r.data) : {}; } catch { /* ignore */ }
+            return {
+              ...parsed,
+              id: r.id,
+              tenantId: r.tenant_id,
+              status: r.status,
+              amountCents: r.amount_cents,
+              paidAt: parsed.paidAt ?? r.paid_at,
+              createdAt: parsed.createdAt ?? r.created_at
+            };
+          });
+        }
+      } catch { /* fallback to tenant.invoices */ }
 
-      let mrr = 0;
-      let activeGyms = 0;
-      let trialGyms = 0;
-      let pastDueGyms = 0;
-      let suspendedGyms = 0;
-      let totalStudents = 0;
-      let activeStudents30d = 0;
-      let totalTrainers = 0;
-      let totalWorkoutsLogged = 0;
-      let workoutsLast30d = 0;
-      let liveTrainingNow = 0;
-
-      const enrichedTenants = tenants.map(t => {
-        if (t.status === 'active') { activeGyms++; mrr += Number(t.mrr || 0); }
-        else if (t.status === 'trial') trialGyms++;
-        else if (t.status === 'past_due') { pastDueGyms++; mrr += Number(t.mrr || 0); }
-        else if (t.status === 'suspended') suspendedGyms++;
-
-        const gymStudents = listStudents(db, stateStorageDir, {
+      const overview = computeSuperAdminOverview({
+        tenants,
+        plans: store.plans,
+        users: db.users || [],
+        sessions: db.sessions || [],
+        auditEvents,
+        paidInvoicesRows,
+        getAccessState: t => getTenantAccessState(dataDir, t.id, nowMs),
+        getGymStudents: t => listStudents(db, stateStorageDir, {
           tenantId: t.id,
           includeDisabled: true,
           churnDaysThreshold: t.settings?.churnDaysThreshold || 5,
           stateOps,
           livePresence,
           nowMs
-        });
-
-        const active30 = gymStudents.filter(s => s.workoutsLast30d > 0).length;
-        const atRisk = gymStudents.filter(s => s.churnStatus === 'critical' || s.churnStatus === 'warning').length;
-        const wTotal = gymStudents.reduce((acc, s) => acc + s.workoutCount, 0);
-        const w30 = gymStudents.reduce((acc, s) => acc + s.workoutsLast30d, 0);
-        const liveCount = gymStudents.filter(s => s.trainingNow).length;
-
-        totalStudents += gymStudents.length;
-        activeStudents30d += active30;
-        totalTrainers += t.trainerCount;
-        totalWorkoutsLogged += wTotal;
-        workoutsLast30d += w30;
-        liveTrainingNow += liveCount;
-
-        return {
-          ...t,
-          studentCount: gymStudents.length,
-          activeStudents30d: active30,
-          atRiskCount: atRisk,
-          workoutCount: wTotal,
-          workoutsLast30d: w30,
-          liveTrainingNow: liveCount
-        };
+        }),
+        nowMs
       });
-
-      // Série histórica de MRR dos últimos 6 meses
-      const mrrSeries = [];
-      for (let i = 5; i >= 0; i--) {
-        const d = new Date(nowMs - i * 30 * 86400000);
-        const ym = d.toISOString().slice(0, 7);
-        const monthEndIso = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59).toISOString();
-        const monthMrr = enrichedTenants
-          .filter(t => (t.status === 'active' || t.status === 'past_due') && String(t.createdAt) <= monthEndIso)
-          .reduce((sum, t) => sum + Number(t.mrr || 0), 0);
-        mrrSeries.push({ label: ym, value: i === 0 ? mrr : monthMrr });
-      }
-
-      // Distribuição por plano
-      const planBreakdown = store.plans.map(p => {
-        const count = enrichedTenants.filter(t => t.planId === p.id).length;
-        const revenue = enrichedTenants
-          .filter(t => t.planId === p.id && (t.status === 'active' || t.status === 'past_due'))
-          .reduce((s, t) => s + Number(t.mrr || 0), 0);
-        return { id: p.id, name: p.name, count, revenue, priceMonthly: p.priceMonthly };
-      });
-
-      // Últimas faturas de todas as academias
-      const recentInvoices = enrichedTenants
-        .flatMap(t => (t.invoices || []).map(inv => ({ ...inv, tenantId: t.id, tenantName: t.name })))
-        .sort((a, b) => String(b.paidAt || b.createdAt || b.refMonth).localeCompare(String(a.paidAt || a.createdAt || a.refMonth)))
-        .slice(0, 25);
 
       json(res, 200, {
         ok: true,
         platform: store.platform,
         plans: store.plans,
-        metrics: {
-          mrr,
-          arr: mrr * 12,
-          totalGyms: enrichedTenants.length,
-          activeGyms,
-          trialGyms,
-          pastDueGyms,
-          suspendedGyms,
-          totalStudents,
-          activeStudents30d,
-          totalTrainers,
-          totalWorkoutsLogged,
-          workoutsLast30d,
-          liveTrainingNow,
-          thirtyDaysAgo
-        },
-        mrrSeries,
-        planBreakdown,
-        tenants: enrichedTenants,
-        recentInvoices
+        ...overview
       });
     },
 
@@ -2539,6 +2889,94 @@ export function createSaasRoutes({
         return null;
       };
 
+      const resolveBillingTargetAndPlan = (user, body) => {
+        const superUser = isSuperAdmin(user);
+        const targetTenantId = superUser && body?.tenantId ? sanitizeTenantId(body.tenantId) : (user.tenantId || null);
+
+        if (!targetTenantId || targetTenantId === 'default') {
+          return { errorStatus: 400, errorBody: { error: 'Identificador de academia ou personal não informado' } };
+        }
+
+        const tenant = getTenant(dataDir, targetTenantId);
+        if (!tenant) {
+          return { errorStatus: 404, errorBody: { error: 'Academia ou personal não encontrado' } };
+        }
+
+        if (process.env.NODE_ENV === 'production' && !isPixSimulationAllowed() && !isMercadoPagoConfigured()) {
+          return { errorStatus: 503, errorBody: { error: 'Gateway de pagamento Mercado Pago não configurado nesta instância.' } };
+        }
+
+        const plans = listSaasPlans(dataDir);
+        const requestedPlanId = body?.planId !== undefined && body?.planId !== null
+          ? String(body.planId).trim()
+          : '';
+        if (requestedPlanId && !plans.some(p => p.id === requestedPlanId)) {
+          return { errorStatus: 400, errorBody: { error: 'Plano inválido ou inexistente' } };
+        }
+        const planId = requestedPlanId || String(tenant.planId || 'starter').trim();
+        const plan = plans.find(p => p.id === planId) || plans.find(p => p.id === 'starter') || plans[0];
+
+        const activeStudents = db.users.filter(
+          u => u.tenantId === tenant.id && isStudentAccount(u) && !u.disabled
+        ).length;
+        const activeTrainers = db.users.filter(
+          u => u.tenantId === tenant.id && !isSuperAdmin(u) && (u.saasRole === 'trainer' || u.saasRole === 'gym_manager' || u.saasRole === 'gym_owner' || u.role === 'trainer') && !u.disabled
+        ).length;
+        const effectiveMaxStudents = plan.id === tenant.planId && tenant.limits?.maxStudents
+          ? Number(tenant.limits.maxStudents)
+          : Number(plan.maxStudents || 0);
+        const effectiveMaxTrainers = plan.id === tenant.planId && tenant.limits?.maxTrainers
+          ? Number(tenant.limits.maxTrainers)
+          : Number(plan.maxTrainers || 0);
+        if ((effectiveMaxStudents > 0 && activeStudents > effectiveMaxStudents) || (effectiveMaxTrainers > 0 && activeTrainers > effectiveMaxTrainers)) {
+          return {
+            errorStatus: 422,
+            errorBody: {
+              error: `Seu plano selecionado (${plan.name}) comporta até ${effectiveMaxStudents} alunos ativos e ${effectiveMaxTrainers} profissionais, mas você possui ${activeStudents} alunos e ${activeTrainers} profissionais ativos.`,
+              code: 'plan-capacity-exceeded',
+              activeStudents,
+              activeTrainers,
+              maxStudents: effectiveMaxStudents,
+              maxTrainers: effectiveMaxTrainers
+            }
+          };
+        }
+
+        const cycle = body?.cycle === 'annual' ? 'annual' : 'monthly';
+        const monthlyRate = Number(cycle === 'annual' ? (plan.priceAnnualMonthly || plan.priceMonthly) : plan.priceMonthly);
+        const totalAmount = cycle === 'annual' ? Number((monthlyRate * 12).toFixed(2)) : Number(monthlyRate.toFixed(2));
+        const cycleLabel = cycle === 'annual' ? 'Anual' : 'Mensal';
+        return { tenant, plan, cycle, monthlyRate, totalAmount, cycleLabel };
+      };
+
+      const buildBillingStatusDto = (tenantObj, accessObj) => ({
+        ok: true,
+        tenantId: tenantObj.id,
+        name: tenantObj.name,
+        accountType: tenantObj.accountType,
+        status: tenantObj.status,
+        planId: tenantObj.planId,
+        mrr: tenantObj.mrr,
+        nextBillingAt: tenantObj.nextBillingAt,
+        trialEndsAt: tenantObj.trialEndsAt,
+        billingMethod: tenantObj.billingMethod || (tenantObj.mpPreapprovalId ? 'mp_subscription' : 'pix_manual'),
+        mpPreapprovalId: tenantObj.mpPreapprovalId || null,
+        cancelAtPeriodEnd: Boolean(tenantObj.cancelAtPeriodEnd),
+        canceledAt: tenantObj.canceledAt || null,
+        cancelReason: tenantObj.cancelReason || '',
+        isSuspended: accessObj.blocked,
+        accessBlocked: accessObj.blocked,
+        blockReason: accessObj.reason,
+        billingOnly: accessObj.billingOnly,
+        accessStage: accessObj.accessStage || 'active',
+        daysOverdue: accessObj.daysOverdue || 0,
+        tenantReadOnly: Boolean(accessObj.readOnly),
+        invoices: tenantObj.invoices || [],
+        availablePlans: listSaasPlans(dataDir),
+        mercadoPagoConfigured: isMercadoPagoConfigured(),
+        simulationAllowed: isPixSimulationAllowed()
+      });
+
       return {
         /**
          * Gera uma nova cobrança PIX para assinatura mensal ou anual com desconto.
@@ -2548,57 +2986,11 @@ export function createSaasRoutes({
           res,
           { routeKey: 'POST /api/saas/billing/checkout-pix', authFn: requireBillingAuth },
           async ({ actor: user, body, gwIdempotencyKey, replyJson }) => {
-            const superUser = isSuperAdmin(user);
-            const targetTenantId = superUser && body?.tenantId ? sanitizeTenantId(body.tenantId) : (user.tenantId || null);
-
-            if (!targetTenantId || targetTenantId === 'default') {
-              return replyJson(res, 400, { error: 'Identificador de academia ou personal não informado' });
+            const resolved = resolveBillingTargetAndPlan(user, body);
+            if (resolved.errorStatus) {
+              return replyJson(res, resolved.errorStatus, resolved.errorBody);
             }
-
-            const tenant = getTenant(dataDir, targetTenantId);
-            if (!tenant) return replyJson(res, 404, { error: 'Academia ou personal não encontrado' });
-
-            if (process.env.NODE_ENV === 'production' && !isPixSimulationAllowed() && !isMercadoPagoConfigured()) {
-              return replyJson(res, 503, { error: 'Gateway de pagamento Mercado Pago não configurado nesta instância.' });
-            }
-
-            const plans = listSaasPlans(dataDir);
-            const requestedPlanId = body?.planId !== undefined && body?.planId !== null
-              ? String(body.planId).trim()
-              : '';
-            if (requestedPlanId && !plans.some(p => p.id === requestedPlanId)) {
-              return replyJson(res, 400, { error: 'Plano inválido ou inexistente' });
-            }
-            const planId = requestedPlanId || String(tenant.planId || 'starter').trim();
-            const plan = plans.find(p => p.id === planId) || plans.find(p => p.id === 'starter') || plans[0];
-
-            const activeStudents = db.users.filter(
-              u => u.tenantId === tenant.id && isStudentAccount(u) && !u.disabled
-            ).length;
-            const activeTrainers = db.users.filter(
-              u => u.tenantId === tenant.id && !isSuperAdmin(u) && (u.saasRole === 'trainer' || u.saasRole === 'gym_manager' || u.saasRole === 'gym_owner' || u.role === 'trainer') && !u.disabled
-            ).length;
-            const effectiveMaxStudents = plan.id === tenant.planId && tenant.limits?.maxStudents
-              ? Number(tenant.limits.maxStudents)
-              : Number(plan.maxStudents || 0);
-            const effectiveMaxTrainers = plan.id === tenant.planId && tenant.limits?.maxTrainers
-              ? Number(tenant.limits.maxTrainers)
-              : Number(plan.maxTrainers || 0);
-            if ((effectiveMaxStudents > 0 && activeStudents > effectiveMaxStudents) || (effectiveMaxTrainers > 0 && activeTrainers > effectiveMaxTrainers)) {
-              return replyJson(res, 422, {
-                error: `Seu plano selecionado (${plan.name}) comporta até ${effectiveMaxStudents} alunos ativos e ${effectiveMaxTrainers} profissionais, mas você possui ${activeStudents} alunos e ${activeTrainers} profissionais ativos.`,
-                code: 'plan-capacity-exceeded',
-                activeStudents,
-                activeTrainers,
-                maxStudents: effectiveMaxStudents,
-                maxTrainers: effectiveMaxTrainers
-              });
-            }
-
-            const cycle = body?.cycle === 'annual' ? 'annual' : 'monthly';
-            const monthlyRate = Number(cycle === 'annual' ? (plan.priceAnnualMonthly || plan.priceMonthly) : plan.priceMonthly);
-            const totalAmount = cycle === 'annual' ? Number((monthlyRate * 12).toFixed(2)) : Number(monthlyRate.toFixed(2));
-            const cycleLabel = cycle === 'annual' ? 'Anual' : 'Mensal';
+            const { tenant, plan, cycle, monthlyRate, totalAmount, cycleLabel } = resolved;
             const note = cycle === 'annual'
               ? `Assinatura Anual - ${plan.name} (12x R$ ${monthlyRate}/mês com desconto)`
               : `Assinatura Mensal - ${plan.name}`;
@@ -2751,50 +3143,146 @@ export function createSaasRoutes({
               if (resConfirm && !resConfirm.amountMismatch) {
                 const refreshed = resConfirm.tenant;
                 const refreshedAccess = getTenantAccessState(dataDir, refreshed.id);
-                return json(res, 200, {
-                  ok: true,
-                  tenantId: refreshed.id,
-                  name: refreshed.name,
-                  accountType: refreshed.accountType,
-                  status: refreshed.status,
-                  planId: refreshed.planId,
-                  mrr: refreshed.mrr,
-                  nextBillingAt: refreshed.nextBillingAt,
-                  trialEndsAt: refreshed.trialEndsAt,
-                  isSuspended: refreshedAccess.blocked,
-                  accessBlocked: refreshedAccess.blocked,
-                  blockReason: refreshedAccess.reason,
-                  billingOnly: refreshedAccess.billingOnly,
-                  invoices: refreshed.invoices || [],
-                  availablePlans: listSaasPlans(dataDir),
-                  mercadoPagoConfigured: isMercadoPagoConfigured(),
-                  simulationAllowed: isPixSimulationAllowed()
-                });
+                return json(res, 200, buildBillingStatusDto(refreshed, refreshedAccess));
               }
             } catch { /* ignora erro transitório de consulta */ }
           }
 
           const tenantAccess = getTenantAccessState(dataDir, tenant.id);
-          json(res, 200, {
-            ok: true,
-            tenantId: tenant.id,
-            name: tenant.name,
-            accountType: tenant.accountType,
-            status: tenant.status,
-            planId: tenant.planId,
-            mrr: tenant.mrr,
-            nextBillingAt: tenant.nextBillingAt,
-            trialEndsAt: tenant.trialEndsAt,
-            isSuspended: tenantAccess.blocked,
-            accessBlocked: tenantAccess.blocked,
-            blockReason: tenantAccess.reason,
-            billingOnly: tenantAccess.billingOnly,
-            invoices: tenant.invoices || [],
-            availablePlans: listSaasPlans(dataDir),
-            mercadoPagoConfigured: isMercadoPagoConfigured(),
-            simulationAllowed: isPixSimulationAllowed()
-          });
+          json(res, 200, buildBillingStatusDto(tenant, tenantAccess));
         },
+
+        /**
+         * Cria assinatura recorrente no cartão via Mercado Pago (`/preapproval`) e retorna `initPoint`.
+         */
+        'POST /api/saas/billing/subscribe': (req, res) => withIdempotency(
+          req,
+          res,
+          { routeKey: 'POST /api/saas/billing/subscribe', authFn: requireBillingAuth },
+          async ({ actor: user, body, gwIdempotencyKey, replyJson }) => {
+            const resolved = resolveBillingTargetAndPlan(user, body);
+            if (resolved.errorStatus) {
+              return replyJson(res, resolved.errorStatus, resolved.errorBody);
+            }
+            const { tenant, plan, cycle, totalAmount, cycleLabel } = resolved;
+            const subRefId = 'sub_' + crypto.randomBytes(6).toString('hex');
+            const externalReference = `rit:${tenant.id}:${subRefId}:${cycle}:${plan.id}`;
+
+            const reqHost = req.headers.host || 'localhost';
+            const defaultProtocol = reqHost.includes('localhost') ? 'http' : 'https';
+            const origin = process.env.ORIGIN || `${defaultProtocol}://${reqHost}`;
+            const portalOrigin = (process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || origin).replace(/\/+$/, '');
+            const backUrl = `${portalOrigin}/painel/billing?subscription=return`;
+            const notificationUrl = `${origin.replace(/\/+$/, '')}/api/saas/billing/webhook`;
+
+            let subRes;
+            try {
+              subRes = await createRecurringSubscription({
+                reason: `Rit - ${plan.name} (${cycleLabel})`,
+                payerEmail: tenant.ownerEmail || user.email || 'financeiro@treinerit.com.br',
+                transactionAmount: totalAmount,
+                frequency: 1,
+                frequencyType: cycle === 'annual' ? 'years' : 'months',
+                currencyId: 'BRL',
+                externalReference,
+                backUrl,
+                notificationUrl,
+                idempotencyKey: gwIdempotencyKey
+              });
+            } catch (err) {
+              return replyJson(res, err.statusCode || 502, { error: err.message || 'Falha ao iniciar assinatura no Mercado Pago' });
+            }
+
+            updateTenant(dataDir, tenant.id, {
+              mpPreapprovalId: subRes.id
+            });
+
+            audit(req, 'saas.billing.subscribe_created', {
+              user,
+              msg: `${tenant.id} plano ${plan.id} ${cycle} preapproval=${subRes.id}`
+            });
+
+            return replyJson(res, 200, {
+              ok: true,
+              preapprovalId: subRes.id,
+              initPoint: subRes.initPoint,
+              status: subRes.status,
+              planId: plan.id,
+              planName: plan.name,
+              cycle,
+              amount: totalAmount,
+              mock: Boolean(subRes.mock)
+            });
+          }
+        ),
+
+        /**
+         * Cancela a renovação da assinatura (no Mercado Pago `/preapproval` se houver `mpPreapprovalId`),
+         * mantendo acesso integral até `nextBillingAt`.
+         */
+        'POST /api/saas/billing/cancel': (req, res) => withIdempotency(
+          req,
+          res,
+          { routeKey: 'POST /api/saas/billing/cancel', authFn: requireBillingAuth },
+          async ({ actor: user, body, gwIdempotencyKey, replyJson }) => {
+            const superUser = isSuperAdmin(user);
+            const targetTenantId = superUser && body?.tenantId ? sanitizeTenantId(body.tenantId) : (user.tenantId || null);
+            if (!targetTenantId || targetTenantId === 'default') {
+              return replyJson(res, 400, { error: 'Identificador de academia ou personal não informado' });
+            }
+
+            const tenant = getTenant(dataDir, targetTenantId);
+            if (!tenant) return replyJson(res, 404, { error: 'Academia ou personal não encontrado' });
+
+            const reason = String(body?.reason || '').trim().slice(0, 300);
+            let mpCancelled = false;
+            if (tenant.mpPreapprovalId) {
+              try {
+                await cancelRecurringSubscription(tenant.mpPreapprovalId, {
+                  idempotencyKey: gwIdempotencyKey
+                });
+                mpCancelled = true;
+              } catch (err) {
+                return replyJson(res, err.statusCode || 502, {
+                  error: err.message || 'Não foi possível cancelar a assinatura no Mercado Pago. Tente novamente.'
+                });
+              }
+            }
+
+            const canceledAt = tenant.canceledAt || new Date().toISOString();
+            const updatedTenant = updateTenant(dataDir, tenant.id, {
+              cancelAtPeriodEnd: true,
+              canceledAt,
+              cancelReason: reason
+            });
+
+            audit(req, 'saas.billing.canceled', {
+              user,
+              msg: `${tenant.id}${mpCancelled ? ` mp=${tenant.mpPreapprovalId}` : ''}${reason ? ` motivo=${reason}` : ''}`
+            });
+
+            if (updatedTenant.ownerEmail && isEmailDeliveryConfigured()) {
+              const portalBase = String(process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || 'https://painel.treinerit.com.br').replace(/\/+$/, '');
+              void sendB2bSubscriptionCanceledEmail({
+                to: updatedTenant.ownerEmail,
+                ownerName: updatedTenant.ownerName || user.name || updatedTenant.name,
+                gymName: updatedTenant.name,
+                accessUntil: updatedTenant.nextBillingAt || updatedTenant.trialEndsAt || '',
+                billingUrl: `${portalBase}/painel/billing`
+              }).catch(() => {});
+            }
+
+            return replyJson(res, 200, {
+              ok: true,
+              cancelAtPeriodEnd: true,
+              canceledAt: updatedTenant.canceledAt,
+              cancelReason: updatedTenant.cancelReason || '',
+              accessUntil: updatedTenant.nextBillingAt || updatedTenant.trialEndsAt || null,
+              mpCancelled,
+              tenant: sanitizeTenantForRole(updatedTenant, true)
+            });
+          }
+        ),
 
         /**
          * Consulta detalhes e dados de PIX de uma fatura específica.
@@ -2884,7 +3372,14 @@ export function createSaasRoutes({
               ? `mp:req:${reqId.slice(0, 80)}:${paymentId.slice(0, 48) || 'none'}:${payloadHash.slice(0, 16)}`
               : `mp:hash:${paymentId.slice(0, 48) || 'none'}:${actionType.slice(0, 40) || 'webhook'}:${payloadHash.slice(0, 24)}`;
 
-          if (!paymentId || (actionType && !String(actionType).includes('payment'))) {
+          const actionLower = actionType.toLowerCase();
+          const isSupportedAction =
+            !actionLower ||
+            actionLower.includes('payment') ||
+            actionLower.includes('preapproval') ||
+            actionLower.includes('authorized_payment');
+
+          if (!paymentId || !isSupportedAction) {
             if (hasSqliteDir) {
               const ignoredResult = {
                 ok: true,
@@ -3503,6 +3998,19 @@ export function createSaasRoutes({
           }
         }
 
+        // Disparo isolado de boas-vindas por e-mail quando o aluno possui e-mail cadastrado
+        if (student.email && body?.sendWelcome !== false && isEmailDeliveryConfigured()) {
+          void sendStudentWelcomeInviteEmail({
+            to: student.email,
+            studentName: student.name,
+            gymName: ctx.tenant?.name || 'Rit',
+            trainerName: ctx.user?.name || '',
+            inviteCode: createdInvite.code,
+            signupUrl,
+            appUrl: publicAppUrl
+          }).catch(() => {});
+        }
+
         // Disparo isolado da saudação com link de cadastro e código de convite no WhatsApp
         // Nunca faz rollback da matrícula em caso de queda ou indisponibilidade da Evolution API.
         const cleanStuPhone = cleanWhatsAppPhone(student.phone);
@@ -3983,6 +4491,17 @@ export function createSaasRoutes({
       }
 
       audit(req, 'gym.team.create', { user: ctx.user, target: member });
+      if (member.email && isEmailDeliveryConfigured()) {
+        void sendStaffWelcomeEmail({
+          to: member.email,
+          memberName: member.name,
+          memberEmail: member.email,
+          gymName: ctx.tenant?.name || 'Rit',
+          role: member.saasRole,
+          invitedByName: ctx.user?.name || '',
+          portalUrl: process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || 'https://painel.treinerit.com.br'
+        }).catch(() => {});
+      }
       json(res, 201, {
         ok: true,
         member: { id: member.id, name: member.name, email: member.email, saasRole: member.saasRole },
@@ -4990,8 +5509,7 @@ export function createSaasRoutes({
       }
 
       const evoSettings = resolveTenantEvolutionSettings(dataDir, ctx.tenantId);
-      const hasOwnEvolution = Boolean(String(evoSettings.evolutionUrl || '').trim() && String(evoSettings.evolutionInstance || '').trim());
-      if (ctx.tenant?.status === 'trial' && !hasOwnEvolution && !ctx.superUser) {
+      if (isTrialUsingCentralWhatsapp(ctx.tenant) && !ctx.superUser) {
         return json(res, 403, {
           error: 'Contas em período de teste precisam conectar seu próprio WhatsApp ou ativar a assinatura para disparos manuais.',
           code: 'trial-whatsapp-restricted'
@@ -5030,6 +5548,21 @@ export function createSaasRoutes({
     'POST /api/gym/whatsapp/churn-batch': async (req, res) => {
       const ctx = requireGymContext(req, res);
       if (!ctx) return;
+      if (isTrialUsingCentralWhatsapp(ctx.tenant)) {
+        return json(res, 403, {
+          error: 'trial-whatsapp-bulk-restricted',
+          message: 'Disparos em lote pelo WhatsApp oficial exigem assinatura ativa ou WhatsApp próprio conectado.'
+        });
+      }
+      const wait = churnBatchBurst.take(`churn-batch:${ctx.tenantId}`);
+      if (wait) {
+        return json(
+          res,
+          429,
+          { error: 'Limite temporário de disparos em lote atingido. Aguarde alguns minutos.', code: 'rate-limited', retryAfter: wait },
+          { 'Retry-After': String(wait) }
+        );
+      }
       const body = await readBody(req);
       const requestedIds = Array.isArray(body?.studentIds) ? new Set(body.studentIds) : null;
 
@@ -5277,10 +5810,18 @@ export function createSaasRoutes({
         starterTemplate = templates.find(t => t.id === String(body.initialTemplateId).trim()) || null;
       }
 
-      const defaultTempHash = await hashPassword(generateTempPassword());
+      const rowHashes = new Array(inputRows.length).fill(null);
+      for (let idx = 0; idx < inputRows.length; idx++) {
+        const raw = inputRows[idx] || {};
+        const name = String(raw.name || raw.nome || '').trim().slice(0, 60);
+        if (name.length >= 2) {
+          rowHashes[idx] = await hashPassword(generateTempPassword());
+        }
+      }
       const nowIso = new Date().toISOString();
       const publicAppUrl = resolvePublicAppUrl();
       const sendWelcome = body?.sendWelcome !== false;
+      const whatsappBulkBlockedInTrial = isTrialUsingCentralWhatsapp(ctx.tenant);
 
       const created = [];
       const skipped = [];
@@ -5341,7 +5882,7 @@ export function createSaasRoutes({
             saasRole: 'student',
             role: 'student',
             created: nowIso,
-            pw: { h: defaultTempHash, set: nowIso }
+            pw: { h: rowHashes[idx], set: nowIso }
           };
 
           const inv = issueStudentInvite({
@@ -5356,11 +5897,12 @@ export function createSaasRoutes({
             inviteCode: inv.code
           });
           const cleanPh = cleanWhatsAppPhone(phoneRaw);
+          const willQueueWhatsapp = Boolean(sendWelcome && cleanPh && !whatsappBulkBlockedInTrial);
           student.welcomeWhatsapp = {
             sent: false,
-            queued: Boolean(sendWelcome && cleanPh),
+            queued: willQueueWhatsapp,
             at: nowIso,
-            channel: cleanPh ? 'whatsapp_batch' : 'none'
+            channel: willQueueWhatsapp ? 'whatsapp_batch' : 'none'
           };
 
           db.users.push(student);
@@ -5378,7 +5920,7 @@ export function createSaasRoutes({
             signupUrl
           });
 
-          if (sendWelcome && cleanPh) {
+          if (willQueueWhatsapp) {
             waBatchItems.push({
               phone: cleanPh,
               userId: student.id,
@@ -5414,7 +5956,7 @@ export function createSaasRoutes({
       }
 
       let whatsappQueue = { ok: true, count: 0, skippedDuplicates: 0, estimatedDurationSec: 0 };
-      if (waBatchItems.length > 0) {
+      if (waBatchItems.length > 0 && !whatsappBulkBlockedInTrial) {
         const evoSettings = resolveTenantEvolutionSettings(dataDir, ctx.tenantId);
         whatsappQueue = enqueueWhatsAppBatch({
           dataDir,
@@ -5440,6 +5982,7 @@ export function createSaasRoutes({
         skippedCount: skipped.length,
         queuedWhatsappCount: whatsappQueue.count || 0,
         estimatedDurationSec: whatsappQueue.estimatedDurationSec || 0,
+        whatsappBulkBlockedInTrial: Boolean(whatsappBulkBlockedInTrial),
         created,
         skipped
       });
@@ -5652,7 +6195,12 @@ export function createSaasRoutes({
     },
 
     'GET /api/gym/export': async (req, res) => {
-      const ctx = requireGymContext(req, res, { managerOnly: true });
+      const ctx = requireGymContext(req, res, {
+        managerOnly: true,
+        allowWhenSoftLocked: true,
+        allowWhenBlocked: true,
+        sessionReader: readExportSession || readSession
+      });
       if (!ctx) return;
       const tenant = getTenant(dataDir, ctx.tenantId) || ctx.tenant;
       const tenantTeam = db.users
@@ -5911,12 +6459,12 @@ export function createSaasRoutes({
     'GET /api/trainer/students': async (req, res) => {
       const ctx = requireGymContext(req, res);
       if (!ctx) return;
-      const students = listStudents(db, ctx.stateStorageDir, {
+      const students = filterStudentsByPortfolio(ctx, listStudents(db, ctx.stateStorageDir, {
         tenantId: ctx.tenantId,
         churnDaysThreshold: ctx.tenant?.settings?.churnDaysThreshold || 5,
         stateOps,
         livePresence
-      });
+      }));
       json(res, 200, { ok: true, students });
     },
 

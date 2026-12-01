@@ -7,7 +7,8 @@ import { bindUI } from './components/ui.jsx'
 import { setWeightDecimals } from './lib/format.js'
 import { accentValue, applyAccent, cleanHex } from './lib/accent.js'
 import { seasonAccent } from './lib/seasonal.js'
-import { setLang, useLang, baseLang } from './lib/i18n.js'
+import { isFullSurfaceEnabled } from './lib/mvp-flags.js'
+import { setLang, useLang, baseLang, defaultEnParens } from './lib/i18n.js'
 import { effectiveLang } from './lib/default-lang.js'
 import { setPlayOnSilent, setVibrate, setAlarmBuzzer, setNativeBuzzer } from './lib/sound.js'
 import { buzzAsAlarm } from './lib/rest-alert.js'
@@ -57,6 +58,7 @@ import { useNfcTagLinks } from './components/Nfc.jsx'
 import { useRoutineLinks } from './components/RoutineShare.jsx'
 import { initGymBranding, useBranding } from './lib/branding.js'
 import Login from './views/Login.jsx'
+import NotFound from './views/NotFound.jsx'
 import MobileOnboarding from './views/MobileOnboarding.jsx'
 import PermissionSteps from './views/PermissionSteps.jsx'
 import Home from './views/Home.jsx'
@@ -180,9 +182,10 @@ function Shell() {
   // A preset key, or the user's own colour as '#rrggbb' (lib/accent.js), already checked. A
   // seasonal theme's colours stand in for it while that theme shows, and only when chosen
   // (Settings → Look & Home → Seasonal themes); the saved accent itself is never touched.
-  const gymHex = branding.isCustomTenant ? cleanHex(branding.primaryColor) : null
+  const rawGymHex = branding.isCustomTenant ? cleanHex(branding.primaryColor) : null
+  const gymAccent = rawGymHex === '#d0ff00' ? 'lime' : rawGymHex
   const userPickedAccent = S.accent && S.accent !== 'lime'
-  const accent = seasonAccent(S) || (userPickedAccent ? accentValue(S) : (gymHex || accentValue(S)))
+  const accent = (isFullSurfaceEnabled() ? seasonAccent(S) : null) || (userPickedAccent ? accentValue(S) : (gymAccent || accentValue(S)))
   useEffect(() => { applyPrefs(S.theme, accent) }, [S.theme, accent])
   // 'system' needs to react live if the OS theme flips while the app is open, not just on
   // the next mount — a fixed 'dark'/'light' choice never re-fires this since matchMedia
@@ -198,7 +201,7 @@ function Shell() {
   // worked out here, on this device, and never written into the synced state (lib/default-lang.js).
   const config = useStore(s => s.config)
   const lang = effectiveLang(S, config)
-  useEffect(() => { setLang(lang, S.enParens?.[baseLang(lang)] ?? true, S.enOnly?.[baseLang(lang)] === true) }, [lang, S.enParens, S.enOnly])
+  useEffect(() => { setLang(lang, S.enParens?.[baseLang(lang)] ?? defaultEnParens(lang), S.enOnly?.[baseLang(lang)] === true) }, [lang, S.enParens, S.enOnly])
   // Same shape as the language: a module-level display setting, pushed when it changes (#139).
   useEffect(() => { setWeightDecimals(S.wdec) }, [S.wdec])
   useEffect(() => { document.documentElement.lang = lang }, [langV, lang])
@@ -419,10 +422,11 @@ function Shell() {
 
   const view = l => (!authed ? <Login /> : (needsMobileOnboarding || mobileLocked) ? <MobileOnboarding /> : permSteps ? <PermissionSteps /> : (
     <Routes location={l}>
+      <Route path="/" element={<Navigate to="/home" replace />} />
       <Route path="/home" element={<Home />} />
       {/* A module switched off (Settings → Modules, lib/modules.js) takes its screens with it: the
-          route falls through to the catch-all redirect below. The data stays where it is. */}
-      {isOn(S, 'checkin') && <Route path="/checkin" element={<CheckIn />} />}
+          route redirects to /home cleanly without hitting 404. The data stays where it is. */}
+      <Route path="/checkin" element={isOn(S, 'checkin') ? <CheckIn /> : <Navigate to="/home" replace />} />
       <Route path="/plan" element={<Plan />} />
       <Route path="/plan/r/:id" element={<RoutineEdit />} />
       <Route path="/plan/programmes" element={<Programmes />} />
@@ -433,17 +437,17 @@ function Shell() {
       <Route path="/library" element={<Library />} />
       <Route path="/muscles" element={<Muscles />} />
       <Route path="/structural-balance" element={<StructuralBalance />} />
-      {isOn(S, 'body') && <Route path="/progress-photos" element={<ProgressPhotos />} />}
-      {isOn(S, 'body') && <Route path="/measurements" element={<Measurements />} />}
+      <Route path="/progress-photos" element={isOn(S, 'body') ? <ProgressPhotos /> : <Navigate to="/home" replace />} />
+      <Route path="/measurements" element={isOn(S, 'body') ? <Measurements /> : <Navigate to="/home" replace />} />
       <Route path="/settings" element={<SettingsRoute />} />
       <Route path="/settings/:page" element={<SettingsRoute />} />
       {/* The Coach screens gate themselves on the instance config; the routes exist whenever the
           AI Coach module is on, so a deep link from a notification lands somewhere sane rather
-          than on the catch-all. With the module off, Home is the sane place. */}
-      {isOn(S, 'coach') && <Route path="/coach" element={<CoachChat />} />}
-      {isOn(S, 'coach') && <Route path="/coach/intake" element={<CoachIntake />} />}
-      {isOn(S, 'coach') && <Route path="/coach/proposal" element={<Navigate to="/coach" replace />} />}
-      {isOn(S, 'coach') && <Route path="/coach/setup" element={<CoachSetup />} />}
+          than on 404. With the module off, Home is the sane place. */}
+      <Route path="/coach" element={isOn(S, 'coach') ? <CoachChat /> : <Navigate to="/home" replace />} />
+      <Route path="/coach/intake" element={isOn(S, 'coach') ? <CoachIntake /> : <Navigate to="/home" replace />} />
+      <Route path="/coach/proposal" element={<Navigate to={isOn(S, 'coach') ? '/coach' : '/home'} replace />} />
+      <Route path="/coach/setup" element={isOn(S, 'coach') ? <CoachSetup /> : <Navigate to="/home" replace />} />
       <Route path="/admin" element={user?.admin ? <Admin /> : <Navigate to="/home" replace />} />
       <Route
         path="/trainer"
@@ -453,7 +457,7 @@ function Shell() {
             : <Navigate to="/home" replace />
         }
       />
-      <Route path="*" element={<Navigate to="/home" replace />} />
+      <Route path="*" element={<NotFound />} />
     </Routes>
   ))
   const showPreview = !!preview && preview !== loc.pathname && authed && !needsMobileOnboarding && !mobileLocked && !permSteps

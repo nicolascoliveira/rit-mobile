@@ -42,6 +42,9 @@ export const DERIVED_LOCALES = {
 // to remember to add.
 export const baseLang = l => DERIVED_LOCALES[l]?.base || l
 
+// Em português, exibe o nome do exercício limpo sem o inglês entre parênteses por padrão.
+export const defaultEnParens = l => !/^pt\b/i.test(baseLang(l))
+
 // Applies a derived locale's transform to a loaded pack, returning it unchanged for a language
 // that is not derived. Packs are trees of strings: the locale pack is flat { source: target },
 // instruction packs are { exId: [steps] }, exercise-name packs { exId: name }.

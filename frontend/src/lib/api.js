@@ -394,10 +394,17 @@ export function passkeyError(e, fallback) {
   }
   return e?.message || fallback
 }
-export async function passkeyRegister(name, code) {
-  const { cid, options } = await api('/api/register/options', { method: 'POST', body: JSON.stringify({ name, code: code || '' }) })
+export async function passkeyRegister(name, code, opts = undefined) {
+  const termsFields = opts?.termsAccepted === true ? { termsAccepted: true, requireTerms: true } : {}
+  const { cid, options } = await api('/api/register/options', {
+    method: 'POST',
+    body: JSON.stringify({ name, code: code || '', ...termsFields })
+  })
   const cred = await navigator.credentials.create({ publicKey: toCreationOptions(options) })
-  const res = await api('/api/register/verify', { method: 'POST', body: JSON.stringify({ cid, credential: credToJSON(cred) }) })
+  const res = await api('/api/register/verify', {
+    method: 'POST',
+    body: JSON.stringify({ cid, credential: credToJSON(cred), ...termsFields })
+  })
   return res.user
 }
 // One passkey ceremony, not yet sent anywhere: /api/login/verify turns it into a sign-in, and
@@ -463,6 +470,10 @@ export async function passwordRegister(name, password, code, email, otpOpts = un
     if (otpOpts.challengeId) extra.challengeId = otpOpts.challengeId
     if (otpOpts.otpCode) extra.otpCode = otpOpts.otpCode
     if (otpOpts.phone) extra.phone = otpOpts.phone
+    if (otpOpts.termsAccepted === true) {
+      extra.termsAccepted = true
+      extra.requireTerms = true
+    }
   }
   const res = await post('/api/register/password', {
     name,

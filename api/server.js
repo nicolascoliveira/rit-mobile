@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import https from 'node:https';
+import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
@@ -43,7 +44,8 @@ import { createIntegrations } from './integrations/index.js';
 import { integrationRoutes } from './integrations/routes.js';
 import { createSaasRoutes, ensureSaasDemoSeed, getCatalogueIndex } from './saas-routes.js';
 import { runAllTenantsEngagementTick } from './engagement.js';
-import { recoverWebhookQueueOnBoot } from './webhook-worker.js';
+import { recoverWebhookQueueOnBoot, startPixReconciliationJob } from './webhook-worker.js';
+import { startBillingDunningJob } from './billing-dunning.js';
 import { runSecurityMigrations } from './migrate-security.js';
 import { resolveTenantId, resolveEffectiveTenantId, getTenant, listTenants, isTenantSuspended, getTenantAccessState, sanitizeTenantId } from './tenants.js';
 import {
@@ -65,7 +67,9 @@ import {
   verifyOtpCode,
   makeTrustedDeviceToken,
   verifyTrustedDeviceToken,
-  dispatchDualChannelVerification
+  isEmailDeliveryConfigured,
+  dispatchDualChannelVerification,
+  sendPasswordChangedEmail
 } from './email.js';
 import {
   getSqliteInstance,
@@ -94,7 +98,9 @@ import {
   incrementAuthVerificationAttemptsSqlite,
   deleteAuthVerificationSqlite,
   purgeUserPrivacyRecordsSqlite,
-  isSqliteUniqueConstraintError
+  isSqliteUniqueConstraintError,
+  closeAllSqliteInstances,
+  runScheduledSqliteBackup
 } from './sqlite.js';
 
 const PORT = +(process.env.PORT || 3000);
@@ -676,7 +682,7 @@ function sessionOf(req, opts = undefined) {
 }
 // The session a token (a cookie value or a bearer) stands for — { user, exp } — or null. Split
 // out of sessionOf so the origin check can ask whether a bearer authenticates on its own.
-function sessionUser(tok, { allowBillingOnly = false } = {}) {
+function sessionUser(tok, { allowBillingOnly = false, allowExportOnly = false } = {}) {
   if (!tok) return null;
   const payload = verifySig(tok);
   if (!payload) return null;
@@ -688,7 +694,7 @@ function sessionUser(tok, { allowBillingOnly = false } = {}) {
   if (user.tenantId && user.saasRole !== 'superadmin') {
     const access = getTenantAccessState(DATA, user.tenantId);
     const isBillingManager = ['gym_owner', 'gym_manager', 'manager'].includes(user.saasRole);
-    if (access.blocked && !(allowBillingOnly && access.billingOnly && isBillingManager)) {
+    if (access.blocked && !(isBillingManager && ((allowBillingOnly && access.billingOnly) || allowExportOnly))) {
       return null;
     }
   }
@@ -710,6 +716,25 @@ function readSaasSession(req) {
     return sessionUser(auth.slice(7).trim(), { allowBillingOnly: true })?.user || null;
   }
   return sessionOf(req, { allowBillingOnly: true })?.user || null;
+}
+function readExportSession(req) {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) {
+    return sessionUser(auth.slice(7).trim(), { allowBillingOnly: true, allowExportOnly: true })?.user || null;
+  }
+  return sessionOf(req, { allowBillingOnly: true, allowExportOnly: true })?.user || null;
+}
+function rejectIfTenantReadOnly(req, res, user) {
+  if (!user || !user.tenantId || user.saasRole === 'superadmin') return false;
+  const access = getTenantAccessState(DATA, user.tenantId);
+  if (!access.readOnly && access.accessStage !== 'soft_locked') return false;
+  json(res, 402, {
+    error: 'Academia em modo somente leitura por pendência financeira. Consulte sua ficha normalmente; novas alterações e envios estão pausados até regularização.',
+    code: 'tenant-soft-locked',
+    accessStage: access.accessStage || 'soft_locked',
+    daysOverdue: access.daysOverdue || 0
+  });
+  return true;
 }
 // Guard for /api/admin/* — resolves the caller and 401/403s if they aren't an admin.
 function requireAdmin(req, res) {
@@ -1801,6 +1826,13 @@ const passwordRoutes = {
     }
     const problem = passwordProblem(body.password, name);
     if (problem) return policyError(res, problem);
+    if (body.termsAccepted === false || (body.requireTerms === true && body.termsAccepted !== true)) {
+      return json(res, 400, {
+        error: 'É necessário aceitar os Termos de Uso e a Política de Privacidade (LGPD) para concluir o cadastro.',
+        code: 'terms-acceptance-required'
+      });
+    }
+    const studentTermsAccepted = body.termsAccepted === true;
     const taken = () => json(res, 409, { error: 'another profile already signs in with this name', code: 'name-taken' });
     const nameIsAddress = name.includes('@');
     const earlyTenant = earlyCtx.signupTenant;
@@ -1872,6 +1904,10 @@ const passwordRoutes = {
           if (effectivePhone) preEnrolled.phone = effectivePhone;
           preEnrolled.invitedBy = inv.code;
           preEnrolled.onboardedAt = created;
+          if (studentTermsAccepted) {
+            preEnrolled.termsAcceptedAt = created;
+            preEnrolled.termsVersion = '2026-11-v2';
+          }
 
           try {
             upsertUserSqlite(DATA, preEnrolled, null);
@@ -1899,6 +1935,7 @@ const passwordRoutes = {
           id: userId, name, created, pw: { h, set: created },
           ...(email ? { email } : {}),
           ...(effectivePhone ? { phone: effectivePhone } : {}),
+          ...(studentTermsAccepted ? { termsAcceptedAt: created, termsVersion: '2026-11-v2' } : {}),
           ...(signupTenant !== 'default' ? { tenantId: signupTenant, saasRole: 'student', role: 'student' } : {})
         };
         if (inv) {
@@ -2213,6 +2250,17 @@ const passwordRoutes = {
     if (resetOutcome === 'invalid') return invalid();
     if (resetOutcome === 'taken') return taken();
     audit(req, 'auth.password.reset', { user });
+    if (user.email && isEmailDeliveryConfigured()) {
+      const tenant = userTenantOf(user) !== 'default' ? getTenant(DATA, userTenantOf(user)) : null;
+      void sendPasswordChangedEmail({
+        to: user.email,
+        userName: user.name,
+        tenantName: tenant?.name || 'Rit',
+        changedAt: new Date(),
+        accountType: 'student',
+        portalUrl: process.env.ORIGIN || 'https://app.treinerit.com.br'
+      }).catch(() => {});
+    }
     const mobileToken = body.mobile === true && !req.headers.origin ? { token: makeSession(user) } : {};
     const tdToken = body.deviceId ? makeTrustedDeviceToken(user, body.deviceId, SECRET) : null;
     const tdField = tdToken ? { trustedDeviceToken: tdToken } : {};
@@ -2625,6 +2673,7 @@ const mediaRoutes = {
   'PUT /api/media/{hash}': async (req, res) => {
     const user = readSession(req);
     if (!user) { MEDIA.discard(req); return json(res, 401, { error: 'not signed in' }); }
+    if (rejectIfTenantReadOnly(req, res, user)) { MEDIA.discard(req); return; }
     try { mediaThrottle(req, user, MEDIA_BURST); } catch (e) { MEDIA.discard(req); throw e; }
     req.allowSlowBody?.();   // a signed-in upload within its budget may take the half hour
     const r = await MEDIA.receive(user.id, req.mediaHash, req);
@@ -2661,6 +2710,7 @@ const mediaRoutes = {
   'POST /api/media/sweep': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    if (rejectIfTenantReadOnly(req, res, user)) return;
     await readBody(req);
     mediaThrottle(req, user, MEDIA_SWEEPS);
     const r = MEDIA.sweep(user.id, { graceMs: 0 });
@@ -2767,14 +2817,28 @@ const routes = {
       audit(req, 'auth.me.blocked', { ok: false, user, msg: 'staff-account-blocked' });
       return json(res, 403, staffAccountBlockedPayload(user), s.bearer ? {} : { 'Set-Cookie': clearCookie });
     }
+    const access = (user.tenantId && user.saasRole !== 'superadmin')
+      ? getTenantAccessState(DATA, user.tenantId)
+      : null;
     const renew = s.bearer && s.kind !== 'c' && s.exp - Date.now() < SESSION_DAYS * 86400000 / 2;
-    json(res, 200, { user: publicUser(user), ...(renew ? { token: makeSession(user) } : {}) });
+    json(res, 200, {
+      user: publicUser(user),
+      ...(renew ? { token: makeSession(user) } : {}),
+      ...(access?.readOnly ? { tenantReadOnly: true } : {}),
+      ...(access?.accessStage && access.accessStage !== 'active' ? { accessStage: access.accessStage, daysOverdue: access.daysOverdue || 0 } : {})
+    });
   },
 
   'POST /api/register/options': async (req, res) => {
     const body = await readBody(req);
     const name = text(body.name).trim().slice(0, 40);
     if (!name) return json(res, 400, { error: 'name required' });
+    if (body.termsAccepted === false || (body.requireTerms === true && body.termsAccepted !== true)) {
+      return json(res, 400, {
+        error: 'É necessário aceitar os Termos de Uso e a Política de Privacidade (LGPD) para concluir o cadastro.',
+        code: 'terms-acceptance-required'
+      });
+    }
     const ctx = resolveSignupContext(req, body.code);
     if ((ctx.inviteRequired || ctx.codeProvided) && !ctx.inv) {
       audit(req, 'auth.register.denied', { ok: false, name, msg: 'invite-rejected' });
@@ -2796,7 +2860,15 @@ const routes = {
         ? db.creds.filter(x => x.userId === uid).map(x => ({ id: x.id, transports: x.transports || [] }))
         : []
     });
-    const cid = putChallenge({ kind: 'register', challenge: options.challenge, name, uid, code: ctx.code, tenantId: ctx.signupTenant });
+    const cid = putChallenge({
+      kind: 'register',
+      challenge: options.challenge,
+      name,
+      uid,
+      code: ctx.code,
+      tenantId: ctx.signupTenant,
+      termsAccepted: body.termsAccepted === true
+    });
     json(res, 200, { cid, options });
   },
 
@@ -2861,6 +2933,10 @@ const routes = {
           preEnrolled.name = c.name;
           preEnrolled.invitedBy = invite.code;
           preEnrolled.onboardedAt = nowIso;
+          if (c.termsAccepted === true || body.termsAccepted === true) {
+            preEnrolled.termsAcceptedAt = nowIso;
+            preEnrolled.termsVersion = '2026-11-v2';
+          }
 
           const credRow = {
             id: credential.id, userId: preEnrolled.id,
@@ -2890,6 +2966,7 @@ const routes = {
 
         const user = {
           id: c.uid, name: c.name, created: nowIso,
+          ...((c.termsAccepted === true || body.termsAccepted === true) ? { termsAcceptedAt: nowIso, termsVersion: '2026-11-v2' } : {}),
           ...(signupTenant !== 'default' ? { tenantId: signupTenant, saasRole: 'student', role: 'student' } : {})
         };
         if (invite) {
@@ -3178,6 +3255,7 @@ const routes = {
   'PUT /api/watch/snapshot': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    if (rejectIfTenantReadOnly(req, res, user)) return;
     const body = await readBody(req);
     if (!listWatchLinks(db, user.id).length) return json(res, 409, { error: 'no watch paired', code: 'no-watch' });
     const okSnap = runInTransaction(getSqliteInstance(DATA), () => {
@@ -3285,6 +3363,7 @@ const routes = {
   'PUT /api/data': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    if (rejectIfTenantReadOnly(req, res, user)) return;
     const body = await readBody(req);
     if (!body.state || typeof body.state !== 'object') return json(res, 400, { error: 'state required' });
     // An object with nothing of the profile in it empties the document with the counter left
@@ -3765,6 +3844,7 @@ const routes = {
     readBody,
     readRawBody,
     readSession: readSaasSession,
+    readExportSession,
     isAdmin,
     db,
     saveDb,
@@ -3855,21 +3935,39 @@ coachJobs.setProposalHook((uid, pending) => {
   });
 });
 integrations.start();
+const backgroundTimers = [];
 if (process.env.NODE_ENV !== 'test') {
-  setInterval(() => {
+  const engagementTimer = setInterval(() => {
     runAllTenantsEngagementTick({
       dataDir: DATA,
       db,
       sendPushFn: sendPush
     }).catch(() => {});
-  }, 15 * 60000).unref();
+  }, 15 * 60000);
+  engagementTimer.unref();
+  backgroundTimers.push(engagementTimer);
+
+  const dailyBackupTimer = setInterval(() => {
+    void runScheduledSqliteBackup(DATA);
+  }, 24 * 60 * 60 * 1000);
+  dailyBackupTimer.unref();
+  backgroundTimers.push(dailyBackupTimer);
+
+  const dunningTimer = startBillingDunningJob({
+    dataDir: DATA,
+    audit
+  });
+  backgroundTimers.push(dunningTimer);
+
+  const pixReconcileTimer = startPixReconciliationJob(DATA, { audit });
+  backgroundTimers.push(pixReconcileTimer);
 }
-startCadence({
+const cadenceTimer = startCadence({
   users: () => db.users.filter(u => !u.disabled && (!u.tenantId || u.saasRole === 'superadmin' || !getTenantAccessState(DATA, u.tenantId).blocked)),
   userNow,
   skip: uid => !stateSummary(uid)?.consent
 });
-startWarmup();
+const warmupTimer = startWarmup();
 if (process.env.SAAS_AUTO_SEED === '1') {
   try {
     await ensureSaasDemoSeed({
@@ -4049,7 +4147,7 @@ server.listen(PORT, () => console.log(`gym-api on :${server.address().port} (rpI
 // socket only this process's user can open (admin-socket.js explains why not by editing db.json).
 // One command: a recovery code for a profile named, or picked by id when several share the name.
 const CLI_REQ = { headers: {}, socket: {} };
-startAdminSocket({
+const adminSocketServer = startAdminSocket({
   handle: async msg => {
     if (!msg || msg.cmd !== 'recover') return { error: 'unknown command' };
     const id = typeof msg.id === 'string' ? msg.id : null;
@@ -4064,3 +4162,42 @@ startAdminSocket({
     return { ...row(u), code, expires: link.exp };
   }
 });
+
+const isMainEntry = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMainEntry) {
+  let shuttingDown = false;
+  const gracefulShutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    for (const t of backgroundTimers) {
+      try { clearInterval(t); clearTimeout(t); } catch { /* ignore */ }
+    }
+    if (cadenceTimer) {
+      try { clearInterval(cadenceTimer); clearTimeout(cadenceTimer); } catch { /* ignore */ }
+    }
+    if (warmupTimer && typeof warmupTimer === 'object' && !('skipped' in warmupTimer)) {
+      try { clearInterval(warmupTimer); clearTimeout(warmupTimer); } catch { /* ignore */ }
+    }
+    try { integrations.stop(); } catch { /* ignore */ }
+    try { adminSocketServer?.close?.(); } catch { /* ignore */ }
+    const forceExitTimer = setTimeout(() => {
+      try { closeAllSqliteInstances(); } catch { /* ignore */ }
+      process.exit(0);
+    }, 5000);
+    if (typeof forceExitTimer.unref === 'function') forceExitTimer.unref();
+    try {
+      server.close(() => {
+        clearTimeout(forceExitTimer);
+        try { closeAllSqliteInstances(); } catch { /* ignore */ }
+        process.exit(0);
+      });
+      if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+    } catch {
+      clearTimeout(forceExitTimer);
+      try { closeAllSqliteInstances(); } catch { /* ignore */ }
+      process.exit(0);
+    }
+  };
+  process.once('SIGTERM', gracefulShutdown);
+  process.once('SIGINT', gracefulShutdown);
+}

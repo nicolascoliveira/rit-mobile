@@ -15,6 +15,30 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 import { cleanWhatsAppPhone, dispatchWhatsAppWithRetry } from './whatsapp.js';
+import {
+  escapeHtml,
+  buildEmailShell,
+  buildVerificationEmail,
+  buildB2bWelcomeEmail,
+  buildB2bPaymentConfirmedEmail,
+  buildB2bBillingReminderEmail,
+  buildB2bSubscriptionCanceledEmail,
+  buildStudentWelcomeInviteEmail,
+  buildStaffWelcomeEmail,
+  buildPasswordChangedEmail
+} from './email-templates.js';
+
+export {
+  buildEmailShell,
+  buildVerificationEmail,
+  buildB2bWelcomeEmail,
+  buildB2bPaymentConfirmedEmail,
+  buildB2bBillingReminderEmail,
+  buildB2bSubscriptionCanceledEmail,
+  buildStudentWelcomeInviteEmail,
+  buildStaffWelcomeEmail,
+  buildPasswordChangedEmail
+};
 
 export const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutos
 export const MAX_OTP_ATTEMPTS = 5;
@@ -161,45 +185,6 @@ export function formatVerificationWhatsAppMessage({
     ``,
     `⏳ _Este código expira em 10 minutos. Por segurança, nunca compartilhe este código._`
   ].join('\n');
-}
-
-function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, ch => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
-  })[ch]);
-}
-
-function buildVerificationEmailHtml({ code, studentName = 'Aluno(a)', tenantName = 'Rit', purpose = 'login' }) {
-  const firstName = escapeHtml(String(studentName || 'Aluno(a)').trim().split(/\s+/)[0] || 'Aluno(a)');
-  const gym = escapeHtml(String(tenantName || 'Rit').trim() || 'Rit');
-  const safeCode = escapeHtml(code);
-  const title = purpose === 'register'
-    ? 'Confirme seu cadastro'
-    : purpose === 'reset'
-      ? 'Redefinição de senha'
-      : 'Código de acesso em novo aparelho';
-  return `<!DOCTYPE html>
-<html lang="pt-BR">
-<body style="margin:0;padding:24px;background:#0c0e12;color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
-  <div style="max-width:460px;margin:0 auto;background:#16181d;border:1px solid #272a33;border-radius:16px;padding:28px;text-align:center;">
-    <div style="font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#d0ff00;margin-bottom:8px;">${gym} · Aplicativo Rit</div>
-    <h1 style="font-size:20px;margin:0 0 12px;color:#ffffff;">${title}</h1>
-    <p style="font-size:15px;line-height:1.5;color:#a1a1aa;margin:0 0 22px;">
-      Olá, <strong style="color:#ffffff;">${firstName}</strong>! Digite o código de 6 dígitos abaixo no aplicativo para continuar:
-    </p>
-    <div style="background:#0c0e12;border:1px solid #323642;border-radius:12px;padding:16px 20px;font-size:32px;font-weight:800;letter-spacing:0.22em;color:#d0ff00;margin-bottom:20px;">
-      ${safeCode}
-    </div>
-    <p style="font-size:13px;color:#71717a;margin:0;">
-      Este código é válido por 10 minutos. Se você não solicitou este código, ignore esta mensagem.
-    </p>
-  </div>
-</body>
-</html>`;
 }
 
 /**
@@ -352,14 +337,14 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
 }
 
 /**
- * Envia o e-mail de verificação via Resend API ou SMTP TLS.
+ * Envia qualquer e-mail transacional via Resend API ou SMTP TLS/STARTTLS (zero dependências externas).
  */
-export async function sendVerificationEmail({
+export async function sendTransactionalEmail({
   to,
-  code,
-  studentName = 'Aluno(a)',
-  tenantName = 'Rit',
-  purpose = 'login',
+  subject,
+  text = '',
+  html = '',
+  senderName = 'Rit',
   env = process.env
 } = {}) {
   const cleanTo = String(to || '').trim().toLowerCase();
@@ -367,13 +352,18 @@ export async function sendVerificationEmail({
     return { ok: false, provider: 'none', error: 'E-mail de destino inválido' };
   }
 
-  const gym = String(tenantName || 'Rit').trim() || 'Rit';
-  const subject = `${code} é o seu código de verificação ${gym}`;
-  const textBody = `Olá, ${studentName}!\n\nSeu código de verificação no aplicativo ${gym} (Rit) é: ${code}\n\nEste código expira em 10 minutos.`;
-  const html = buildVerificationEmailHtml({ code, studentName, tenantName: gym, purpose });
+  const cleanSubject = String(subject || '').trim();
+  if (!cleanSubject) {
+    return { ok: false, provider: 'none', error: 'Assunto do e-mail é obrigatório' };
+  }
 
+  const textBody = String(text || '').trim() || String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const htmlBody = String(html || '').trim()
+    || `<!DOCTYPE html><html lang="pt-BR"><body style="font-family:sans-serif;white-space:pre-wrap;">${escapeHtml(textBody)}</body></html>`;
+
+  const sender = String(senderName || 'Rit').trim() || 'Rit';
   const resendKey = String(env?.RESEND_API_KEY || '').trim();
-  const fromAddress = String(env?.EMAIL_FROM || env?.SMTP_FROM || `${gym} <noreply@treinerit.com.br>`).trim();
+  const fromAddress = String(env?.EMAIL_FROM || env?.SMTP_FROM || `${sender} <noreply@treinerit.com.br>`).trim();
 
   if (resendKey && !/^(test|mock|changeme|placeholder)$/i.test(resendKey)) {
     try {
@@ -386,8 +376,8 @@ export async function sendVerificationEmail({
         body: JSON.stringify({
           from: fromAddress,
           to: [cleanTo],
-          subject,
-          html,
+          subject: cleanSubject,
+          html: htmlBody,
           text: textBody
         })
       });
@@ -406,7 +396,7 @@ export async function sendVerificationEmail({
   if (smtpUser && smtpPass) {
     const smtpHost = String(env?.SMTP_HOST || 'smtp.gmail.com').trim();
     const smtpPort = Number(env?.SMTP_PORT || 465);
-    const smtpFrom = String(env?.SMTP_FROM || env?.EMAIL_FROM || `${gym} <${smtpUser}>`).trim();
+    const smtpFrom = String(env?.SMTP_FROM || env?.EMAIL_FROM || `${sender} <${smtpUser}>`).trim();
     return sendSmtpTlsMail({
       host: smtpHost,
       port: smtpPort,
@@ -414,13 +404,142 @@ export async function sendVerificationEmail({
       pass: smtpPass,
       from: smtpFrom,
       to: cleanTo,
-      subject,
-      html,
+      subject: cleanSubject,
+      html: htmlBody,
       textBody
     });
   }
 
   return { ok: false, provider: 'unconfigured', error: 'Provedor de e-mail não configurado no servidor' };
+}
+
+/**
+ * Envia o e-mail de boas-vindas B2B.
+ */
+export async function sendB2bWelcomeEmail({ to, ownerName, gymName, portalUrl, env = process.env } = {}) {
+  const tpl = buildB2bWelcomeEmail({ ownerName, gymName, portalUrl });
+  return sendTransactionalEmail({ to, ...tpl, senderName: 'Rit', env });
+}
+
+/**
+ * Envia o e-mail de confirmação de pagamento B2B.
+ */
+export async function sendB2bPaymentConfirmedEmail({
+  to,
+  ownerName,
+  planName,
+  amountBrl,
+  nextBillingAt,
+  portalUrl,
+  paymentMethod = '',
+  env = process.env
+} = {}) {
+  const tpl = buildB2bPaymentConfirmedEmail({ ownerName, planName, amountBrl, nextBillingAt, portalUrl, paymentMethod });
+  return sendTransactionalEmail({ to, ...tpl, senderName: 'Rit', env });
+}
+
+/**
+ * Envia o e-mail de lembrete/régua de cobrança B2B.
+ */
+export async function sendB2bBillingReminderEmail({
+  to,
+  ownerName,
+  gymName,
+  stage,
+  daysRemainingOrOverdue,
+  billingUrl,
+  env = process.env
+} = {}) {
+  const tpl = buildB2bBillingReminderEmail({ ownerName, gymName, stage, daysRemainingOrOverdue, billingUrl });
+  return sendTransactionalEmail({ to, ...tpl, senderName: 'Rit', env });
+}
+
+/**
+ * Envia o e-mail de confirmação de cancelamento de assinatura B2B.
+ */
+export async function sendB2bSubscriptionCanceledEmail({
+  to,
+  ownerName,
+  gymName,
+  accessUntil = '',
+  billingUrl = '',
+  env = process.env
+} = {}) {
+  const tpl = buildB2bSubscriptionCanceledEmail({ ownerName, gymName, accessUntil, billingUrl });
+  return sendTransactionalEmail({ to, ...tpl, senderName: 'Rit', env });
+}
+
+/**
+ * Envia o e-mail de convite e boas-vindas ao aluno recém-matriculado.
+ */
+export async function sendStudentWelcomeInviteEmail({
+  to,
+  studentName,
+  gymName,
+  trainerName = '',
+  inviteCode = '',
+  signupUrl = '',
+  appUrl = '',
+  env = process.env
+} = {}) {
+  const gym = String(gymName || 'Rit').trim() || 'Rit';
+  const tpl = buildStudentWelcomeInviteEmail({ studentName, gymName: gym, trainerName, inviteCode, signupUrl, appUrl });
+  return sendTransactionalEmail({ to, ...tpl, senderName: gym, env });
+}
+
+/**
+ * Envia o e-mail de boas-vindas para professor/gerente adicionado à equipe.
+ */
+export async function sendStaffWelcomeEmail({
+  to,
+  memberName,
+  memberEmail = '',
+  gymName,
+  role = 'trainer',
+  invitedByName = '',
+  portalUrl = '',
+  env = process.env
+} = {}) {
+  const tpl = buildStaffWelcomeEmail({ memberName, memberEmail: memberEmail || to, gymName, role, invitedByName, portalUrl });
+  return sendTransactionalEmail({ to, ...tpl, senderName: 'Rit', env });
+}
+
+/**
+ * Envia o alerta de segurança informando que a senha da conta foi alterada.
+ */
+export async function sendPasswordChangedEmail({
+  to,
+  userName,
+  tenantName = 'Rit',
+  changedAt = new Date(),
+  accountType = 'student',
+  portalUrl = '',
+  env = process.env
+} = {}) {
+  const gym = String(tenantName || 'Rit').trim() || 'Rit';
+  const tpl = buildPasswordChangedEmail({ userName, tenantName: gym, changedAt, accountType, portalUrl });
+  return sendTransactionalEmail({ to, ...tpl, senderName: gym, env });
+}
+
+/**
+ * Envia o e-mail de verificação via Resend API ou SMTP TLS.
+ */
+export async function sendVerificationEmail({
+  to,
+  code,
+  studentName = 'Aluno(a)',
+  tenantName = 'Rit',
+  purpose = 'login',
+  env = process.env
+} = {}) {
+  const gym = String(tenantName || 'Rit').trim() || 'Rit';
+  const tpl = buildVerificationEmail({ code, studentName, tenantName: gym, purpose });
+  return sendTransactionalEmail({
+    to,
+    ...tpl,
+    senderName: gym,
+    env
+  });
 }
 
 /**

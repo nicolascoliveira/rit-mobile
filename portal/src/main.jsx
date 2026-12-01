@@ -3,8 +3,10 @@ import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
 import { registerPortalServiceWorker } from './lib/pwa-install.js';
+import { initConsentAnalytics } from './lib/consent-analytics.js';
 
 registerPortalServiceWorker();
+initConsentAnalytics();
 
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', event => {

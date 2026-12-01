@@ -4,11 +4,20 @@ import {
 } from './sqlite.js';
 import {
   getTenant,
+  findTenantByPreapprovalId,
   parseMpExternalReference,
-  applyGatewayPaymentUpdate
+  applyGatewayPaymentUpdate,
+  applyGatewaySubscriptionUpdate,
+  applyGatewayAuthorizedPaymentUpdate
 } from './tenants.js';
-import { getPayment } from './mercadopago.js';
+import {
+  getPayment,
+  getRecurringSubscription,
+  getAuthorizedPayment,
+  isMercadoPagoConfigured
+} from './mercadopago.js';
 import { dispatchWhatsAppWithRetry } from './whatsapp.js';
+import { sendB2bPaymentConfirmedEmail, isEmailDeliveryConfigured } from './email.js';
 
 const MAX_WEBHOOK_ATTEMPTS = 6;
 const STALE_LOCK_MS = 60 * 1000;
@@ -68,9 +77,68 @@ function getAuditFn(deps) {
   return typeof deps?.audit === 'function' ? deps.audit : () => {};
 }
 
+export function warnIfWebhookSecretMissingInProd(env = process.env) {
+  if (
+    env?.NODE_ENV === 'production' &&
+    isMercadoPagoConfigured(env) &&
+    !String(env?.MERCADO_PAGO_WEBHOOK_SECRET || '').trim()
+  ) {
+    console.error(
+      '[CRITICAL] MERCADO_PAGO_ACCESS_TOKEN está definido em produção sem MERCADO_PAGO_WEBHOOK_SECRET. ' +
+      'Webhooks do Mercado Pago serão rejeitados (fail-closed) até que o segredo seja configurado.'
+    );
+    return true;
+  }
+  return false;
+}
+
+async function notifyPaymentSuccess({
+  dataDir,
+  resUpdate,
+  cycle,
+  mpPid,
+  isSubscription = false,
+  dispatchWhatsApp = dispatchWhatsAppWithRetry,
+  sendConfirmedEmail = sendB2bPaymentConfirmedEmail,
+  auditFn = () => {}
+}) {
+  if (!resUpdate?.tenant || !resUpdate?.invoice) return;
+  try {
+    await notifyPixPaymentConfirmed({
+      dataDir,
+      tenant: resUpdate.tenant,
+      invoice: resUpdate.invoice,
+      cycle,
+      dispatchWhatsApp
+    });
+  } catch (e) {
+    console.error('Falha ao enviar WhatsApp de confirmação de pagamento:', e.message);
+  }
+  if (resUpdate.tenant.ownerEmail && (sendConfirmedEmail !== sendB2bPaymentConfirmedEmail || isEmailDeliveryConfigured())) {
+    try {
+      await sendConfirmedEmail({
+        to: resUpdate.tenant.ownerEmail,
+        ownerName: resUpdate.tenant.ownerName || resUpdate.tenant.name,
+        planName: resUpdate.invoice.planName || resUpdate.tenant.planName || 'Rit',
+        amountBrl: resUpdate.invoice.amount || 0,
+        nextBillingAt: resUpdate.tenant.nextBillingAt || '',
+        portalUrl: process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || 'https://painel.treinerit.com.br'
+      });
+    } catch (e) {
+      console.error('Falha ao enviar e-mail de confirmação de pagamento:', e.message);
+    }
+  }
+  auditFn(null, isSubscription ? 'saas.billing.subscription_approved' : 'saas.billing.pix_approved', {
+    msg: `${resUpdate.tenant.id} R$${resUpdate.invoice.amount} ${cycle} (MP ${mpPid})`
+  });
+}
+
 async function processClaimedEvent(dataDir, eventRow, deps = {}) {
   const fetchPayment = deps.fetchPayment || getPayment;
+  const fetchPreapproval = deps.fetchPreapproval || getRecurringSubscription;
+  const fetchAuthorizedPayment = deps.fetchAuthorizedPayment || getAuthorizedPayment;
   const dispatchWhatsApp = deps.dispatchWhatsApp || dispatchWhatsAppWithRetry;
+  const sendConfirmedEmail = deps.sendConfirmedEmail || sendB2bPaymentConfirmedEmail;
   const auditFn = getAuditFn(deps);
   const inst = getSqliteInstance(dataDir);
 
@@ -81,23 +149,30 @@ async function processClaimedEvent(dataDir, eventRow, deps = {}) {
     parsedBody = {};
   }
 
-  const paymentId = eventRow.resource_id || parsedBody?.data?.id || parsedBody?.id || '';
-  if (!paymentId) {
+  const actionKind = String(eventRow.action_type || parsedBody?.type || parsedBody?.action || '').toLowerCase();
+  const isPreapproval = actionKind.includes('preapproval');
+  const isAuthorizedPayment = actionKind.includes('authorized_payment');
+  const resourceId = eventRow.resource_id || parsedBody?.data?.id || parsedBody?.id || '';
+  if (!resourceId) {
     inst.stmts.updateWebhookEventOutcome.run(
       'ignored',
       Number(eventRow.attempts || 0) + 1,
       0,
       Date.now(),
-      JSON.stringify({ ok: true, ignored: true, reason: 'missing_payment_id' }),
+      JSON.stringify({ ok: true, ignored: true, reason: 'missing_resource_id' }),
       null,
       eventRow.event_id
     );
     return { outcome: 'ignored' };
   }
 
-  let payment;
+  let gatewayObj;
   try {
-    payment = await fetchPayment(paymentId);
+    gatewayObj = isPreapproval
+      ? await fetchPreapproval(resourceId)
+      : isAuthorizedPayment
+        ? await fetchAuthorizedPayment(resourceId)
+        : await fetchPayment(resourceId);
   } catch (err) {
     const nextAttempt = Number(eventRow.attempts || 0) + 1;
     const isTerminal = err?.status && Number(err.status) >= 400 && Number(err.status) < 500 && Number(err.status) !== 429 && Number(err.status) !== 408;
@@ -128,8 +203,14 @@ async function processClaimedEvent(dataDir, eventRow, deps = {}) {
     return { outcome: 'failed', error: err?.message };
   }
 
-  const mpPid = String(payment?.id || paymentId);
-  let { tenantId, invoiceId, cycle, planId } = parseMpExternalReference(payment?.external_reference);
+  const mpPid = String(gatewayObj?.id || resourceId);
+  let { tenantId, invoiceId, cycle, planId } = parseMpExternalReference(gatewayObj?.external_reference);
+  if (!tenantId && (isPreapproval || isAuthorizedPayment)) {
+    const preLookupId = isPreapproval ? mpPid : String(gatewayObj?.preapproval_id || '');
+    if (preLookupId) {
+      tenantId = findTenantByPreapprovalId(dataDir, preLookupId);
+    }
+  }
   if (!tenantId) {
     const byMp = inst.stmts.getInvoiceByMpPayment.get(mpPid);
     if (byMp) {
@@ -153,12 +234,27 @@ async function processClaimedEvent(dataDir, eventRow, deps = {}) {
 
   let resUpdate;
   try {
-    resUpdate = applyGatewayPaymentUpdate(dataDir, tenantId, payment, {
-      invoiceId,
-      mpPaymentId: mpPid,
-      cycle,
-      planId
-    });
+    if (isPreapproval) {
+      resUpdate = applyGatewaySubscriptionUpdate(dataDir, tenantId, gatewayObj, {
+        preapprovalId: mpPid,
+        cycle,
+        planId
+      });
+    } else if (isAuthorizedPayment) {
+      resUpdate = applyGatewayAuthorizedPaymentUpdate(dataDir, tenantId, gatewayObj, {
+        authorizedPaymentId: mpPid,
+        preapprovalId: gatewayObj?.preapproval_id,
+        cycle,
+        planId
+      });
+    } else {
+      resUpdate = applyGatewayPaymentUpdate(dataDir, tenantId, gatewayObj, {
+        invoiceId,
+        mpPaymentId: mpPid,
+        cycle,
+        planId
+      });
+    }
   } catch (err) {
     inst.stmts.updateWebhookEventOutcome.run(
       'failed',
@@ -190,26 +286,22 @@ async function processClaimedEvent(dataDir, eventRow, deps = {}) {
   }
 
   if (resUpdate?.outcome === 'approved' && !resUpdate.alreadyPaid) {
-    try {
-      await notifyPixPaymentConfirmed({
-        dataDir,
-        tenant: resUpdate.tenant,
-        invoice: resUpdate.invoice,
-        cycle,
-        dispatchWhatsApp
-      });
-    } catch (e) {
-      console.error('Falha ao enviar WhatsApp de confirmação de pagamento:', e.message);
-    }
-    auditFn(null, 'saas.billing.pix_approved', {
-      msg: `${resUpdate.tenant.id} R$${resUpdate.invoice.amount} ${cycle} (MP ${mpPid})`
+    await notifyPaymentSuccess({
+      dataDir,
+      resUpdate,
+      cycle: resUpdate.invoice?.cycle || cycle,
+      mpPid,
+      isSubscription: isPreapproval || isAuthorizedPayment,
+      dispatchWhatsApp,
+      sendConfirmedEmail,
+      auditFn
     });
   }
 
   const finalStatus = resUpdate?.outcome === 'ignored' ? 'ignored' : 'processed';
   const resultPayload = {
     ok: true,
-    outcome: resUpdate?.outcome || payment?.status || 'processed',
+    outcome: resUpdate?.outcome || gatewayObj?.status || 'processed',
     alreadyPaid: Boolean(resUpdate?.alreadyPaid),
     updated: Boolean(resUpdate?.updated),
     tenantId,
@@ -307,6 +399,7 @@ export function scheduleWebhookFlush(dataDir, deps = {}) {
  * Recupera no boot quaisquer webhooks que ficaram em `processing` durante reinicialização/crash.
  */
 export function recoverWebhookQueueOnBoot(dataDir, deps = {}) {
+  warnIfWebhookSecretMissingInProd();
   if (!dataDir) return 0;
   const merged = { ...(defaultDepsByDir.get(dataDir) || {}), ...(deps || {}) };
   defaultDepsByDir.set(dataDir, merged);
@@ -317,5 +410,74 @@ export function recoverWebhookQueueOnBoot(dataDir, deps = {}) {
     scheduleWebhookFlush(dataDir, merged);
   }
   return Number(info?.changes || 0);
+}
+
+/**
+ * Reconciliação ativa periódica de faturas PIX `pending` das últimas 48h com `mp_payment_id`
+ * diretamente no Mercado Pago (evita perda caso algum webhook não chegue).
+ */
+export async function reconcilePendingPixInvoices(dataDir, deps = {}) {
+  if (!dataDir) return { checked: 0, updated: 0 };
+  const fetchPayment = deps.fetchPayment || getPayment;
+  if (!deps.fetchPayment && !isMercadoPagoConfigured()) {
+    return { checked: 0, updated: 0 };
+  }
+
+  const dispatchWhatsApp = deps.dispatchWhatsApp || dispatchWhatsAppWithRetry;
+  const sendConfirmedEmail = deps.sendConfirmedEmail || sendB2bPaymentConfirmedEmail;
+  const auditFn = getAuditFn(deps);
+  const inst = getSqliteInstance(dataDir);
+  const cutoffMs = Date.now() - 48 * 3600 * 1000;
+  const pendingRows = inst.stmts.getPendingPixInvoicesForReconcile.all(cutoffMs, 50);
+
+  let checked = 0;
+  let updated = 0;
+  for (const row of pendingRows) {
+    if (!row?.mp_payment_id) continue;
+    checked++;
+    try {
+      const payment = await fetchPayment(row.mp_payment_id);
+      const parsedInv = (() => {
+        try { return JSON.parse(row.data || '{}'); } catch { return {}; }
+      })();
+      const resUpdate = applyGatewayPaymentUpdate(dataDir, row.tenant_id, payment, {
+        invoiceId: row.id,
+        mpPaymentId: row.mp_payment_id,
+        cycle: parsedInv.cycle,
+        planId: row.plan_id || parsedInv.planId
+      });
+      if (resUpdate?.outcome === 'approved' && !resUpdate.alreadyPaid) {
+        updated++;
+        await notifyPaymentSuccess({
+          dataDir,
+          resUpdate,
+          cycle: parsedInv.cycle || 'monthly',
+          mpPid: row.mp_payment_id,
+          isSubscription: false,
+          dispatchWhatsApp,
+          sendConfirmedEmail,
+          auditFn
+        });
+      } else if (resUpdate?.updated) {
+        updated++;
+      }
+    } catch (err) {
+      console.error(`PIX reconciliation error (${row.id}):`, err?.message || err);
+    }
+  }
+  return { checked, updated };
+}
+
+/**
+ * Inicia job periódico (padrão 10 min, `.unref()`) de reconciliação ativa de faturas PIX pendentes.
+ */
+export function startPixReconciliationJob(dataDir, deps = {}, intervalMs = 10 * 60 * 1000) {
+  const timer = setInterval(() => {
+    reconcilePendingPixInvoices(dataDir, deps).catch(err => {
+      console.error('pix reconciliation tick:', err?.message || err);
+    });
+  }, Math.max(1000, Number(intervalMs) || 10 * 60 * 1000));
+  if (typeof timer.unref === 'function') timer.unref();
+  return timer;
 }
 

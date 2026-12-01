@@ -33,7 +33,15 @@ import RecoveryHint from '../components/RecoveryHint.jsx'
 import { ChallengesCard } from '../components/Challenges.jsx'
 import { isOn } from '../lib/modules.js'
 import { useBranding } from '../lib/branding.js'
-import InstallPwaBanner from '../components/InstallPwaBanner.jsx'
+import InstallPwaBanner, { triggerPwaInstall } from '../components/InstallPwaBanner.jsx'
+import { usePwaInstall } from '../lib/pwa-install.js'
+import { MOBILE } from '../lib/mobile.js'
+
+const formatTrainerLabel = raw => {
+  const clean = String(raw || '').trim()
+  if (!clean) return ''
+  return /^(prof\.?|profa\.?|professor|professora)\b/i.test(clean) ? clean : `Prof. ${clean}`
+}
 
 // Home = what to do now + a quick glance. Deep charts & history live in Stats.
 export default function Home() {
@@ -81,6 +89,21 @@ export default function Home() {
     setPushDismissed(true)
     try { localStorage.setItem('rit_push_prompt_dismissed', '1') } catch { /* ignore */ }
   }
+  const { appName: pwaAppName, standalone: isPwaStandalone } = usePwaInstall()
+  const [installDismissed, setInstallDismissed] = useState(() => {
+    try { return localStorage.getItem('rit_home_install_hint_dismissed') === '1' } catch { return false }
+  })
+  const canAskInstall = Boolean(
+    user &&
+    !MOBILE &&
+    !isPwaStandalone &&
+    !installDismissed &&
+    (typeof process !== 'undefined' ? process.env.NODE_ENV !== 'test' : true)
+  )
+  const dismissInstallHint = () => {
+    setInstallDismissed(true)
+    try { localStorage.setItem('rit_home_install_hint_dismissed', '1') } catch { /* ignore */ }
+  }
   const [seenNoticeId, setSeenNoticeId] = useState(() => {
     try { return localStorage.getItem('rit_seen_prescription_id') || '' } catch { return '' }
   })
@@ -117,7 +140,7 @@ export default function Home() {
     if (alreadyNotified === pNotice.id || seenNoticeId === pNotice.id) return
     try { localStorage.setItem('rit_notified_prescription_id', pNotice.id) } catch { /* ignore */ }
     const names = Array.isArray(pNotice.routineNames) ? pNotice.routineNames.join(', ') : ''
-    const sender = pNotice.trainerName ? `Prof. ${pNotice.trainerName}` : 'Sua academia'
+    const sender = pNotice.trainerName ? formatTrainerLabel(pNotice.trainerName) : 'Sua academia'
     navigator.serviceWorker.ready.then(reg => reg.showNotification(
       (pNotice.routineNames?.length || 0) > 1
         ? `📋 ${pNotice.routineNames.length} novas fichas liberadas no Rit!`
@@ -339,7 +362,7 @@ export default function Home() {
               {(pNotice?.routineNames?.length || 0) > 1 ? 'Novas fichas de treino liberadas!' : 'Nova ficha de treino liberada!'}
             </div>
             <div className="muted" style={{ fontSize: 14, marginTop: 2, lineHeight: 1.4 }}>
-              {pNotice?.trainerName ? `Prof. ${pNotice.trainerName} atualizou seu plano` : 'Sua academia atualizou seu plano'}
+              {pNotice?.trainerName ? `${formatTrainerLabel(pNotice.trainerName)} atualizou seu plano` : 'Sua academia atualizou seu plano'}
               {Array.isArray(pNotice?.routineNames) && pNotice.routineNames.length > 0
                 ? `: ${pNotice.routineNames.join(', ')}`
                 : ''}
@@ -397,7 +420,7 @@ export default function Home() {
                 : 'Execução de vídeo avaliada pelo professor'}
             </div>
             <div className="muted" style={{ fontSize: 14, marginTop: 3, lineHeight: 1.45 }}>
-              {latestVideoReview.trainerName ? `Prof. ${latestVideoReview.trainerName}: ` : ''}
+              {latestVideoReview.trainerName ? `${formatTrainerLabel(latestVideoReview.trainerName)}: ` : ''}
               "{latestVideoReview.comment}"
             </div>
           </div>
@@ -460,6 +483,47 @@ export default function Home() {
       </div>
     )}
 
+    {canAskInstall && !showPrescriptionNotice && (
+      <div
+        className="card"
+        style={{
+          border: '1px solid var(--sep)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10
+        }}
+      >
+        <div className="row" style={{ gap: 10, alignItems: 'flex-start' }}>
+          <span className="lrow-i" style={{ background: 'var(--acc)', color: 'var(--on-acc)', flexShrink: 0 }}>
+            <Icon name="download" />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 15 }}>Fixar {pwaAppName} na tela inicial?</div>
+            <div className="muted" style={{ fontSize: 14, marginTop: 2, lineHeight: 1.4 }}>
+              Abra seus treinos em tela cheia direto do celular, inclusive quando o Wi-Fi da academia oscilar.
+            </div>
+          </div>
+          <button
+            type="button"
+            className="iconbtn"
+            style={{ width: 36, height: 36, flexShrink: 0 }}
+            onClick={dismissInstallHint}
+            aria-label="Fechar sugestão de instalação"
+          >
+            <Icon name="xmark" />
+          </button>
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          <Button size="sm" variant="primary" icon="download" onClick={() => triggerPwaInstall(pwaAppName)}>
+            Como instalar
+          </Button>
+          <Button size="sm" variant="ghost" onClick={dismissInstallHint}>
+            Agora não
+          </Button>
+        </div>
+      </div>
+    )}
+
     <div className="card">
       {/* A running programme (lib/programmes.js) wrote this week's plan: where it stands, one tap from its screen. */}
       {progChip && <button type="button" className="chip ichip prog-chip" onClick={() => nav('/plan/programmes')}><Icon name="calendar" /><span>{progChip}</span></button>}
@@ -501,7 +565,7 @@ export default function Home() {
               : routine ? todayName : t('Rest day')}{todayOvr && routine && !doneToday ? ' · ' + t('rescheduled') : ''}</div>
             {(routine?.prescribedBy?.name || routine?.prescribedBy?.trainerName) && !S.active && !doneToday && (
               <div className="ss muted" style={{ fontSize: '14px', marginTop: 1, color: 'var(--acc-ink)' }}>
-                Prescrito pelo Prof. {routine.prescribedBy.name || routine.prescribedBy.trainerName}
+                Prescrito por {formatTrainerLabel(routine.prescribedBy.name || routine.prescribedBy.trainerName)}
               </div>
             )}
             {next && !doneToday && <div className="ss">{t('Next session: {0}, {1}', t(DAYN[next.weekday]), next.routine.name)}</div>}

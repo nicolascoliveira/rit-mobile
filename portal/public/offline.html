@@ -3,92 +3,475 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#080808" />
     <title>Rit Painel — Sem Conexão</title>
     <style>
       :root {
-        color-scheme: dark;
+        color-scheme: dark light;
+        --off-bg: #080808;
+        --off-nav: rgba(8, 8, 8, 0.86);
+        --off-card: #111113;
+        --off-border: rgba(254, 255, 252, 0.08);
+        --off-text: #FEFFFC;
+        --off-muted: #8e8e93;
+        --off-pill-bg: rgba(254, 255, 252, 0.04);
+        --off-pill-border: rgba(254, 255, 252, 0.12);
+        --off-sec-bg: rgba(16, 16, 18, 0.92);
+        --off-lime: #D0FF00;
+        --off-dot: #D0FF00;
+        --off-cta-ink: #D0FF00;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --off-bg: #F4F5F2;
+          --off-nav: rgba(244, 245, 242, 0.9);
+          --off-card: #ffffff;
+          --off-border: rgba(8, 8, 8, 0.1);
+          --off-text: #080808;
+          --off-muted: #4b5563;
+          --off-pill-bg: #ffffff;
+          --off-pill-border: rgba(8, 8, 8, 0.12);
+          --off-sec-bg: #ffffff;
+          --off-dot: #166534;
+          --off-cta-ink: #15803d;
+        }
       }
       * {
         box-sizing: border-box;
       }
-      body {
+      html, body {
         margin: 0;
+        padding: 0;
+        background: var(--off-bg);
+        color: var(--off-text);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        line-height: 1.5;
+        overflow-x: clip;
+        -webkit-font-smoothing: antialiased;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .rit-page {
         min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      .rit-container {
+        width: 100%;
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 0 28px;
+      }
+      .rit-navbar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: var(--off-nav);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border-bottom: 1px solid var(--off-border);
+        padding: 16px 0;
+      }
+      .rit-navbar-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .rit-brand img {
+        height: 32px;
+        width: auto;
+        display: block;
+      }
+      .btn-lime-glow {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 9px 8px 18px;
+        border: 0;
+        border-radius: 999px;
+        background: var(--off-lime);
+        color: #080808;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        cursor: pointer;
+        box-shadow: 0 0 36px rgba(208, 255, 0, 0.38), 0 4px 14px rgba(0, 0, 0, 0.25);
+        white-space: nowrap;
+      }
+      .btn-circle-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: #080808;
+        color: var(--off-lime);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .btn-dark-specialist {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 10px 9px 22px;
+        border-radius: 999px;
+        background: var(--off-sec-bg);
+        border: 1px solid var(--off-pill-border);
+        color: var(--off-text);
+        font-size: 14.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .btn-circle-lime {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--off-lime);
+        color: #080808;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .rit-hero {
+        position: relative;
+        flex: 1;
+        padding: 64px 0 48px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+      }
+      .rit-hero-wrap {
+        position: relative;
+      }
+      .rit-hero-wings {
+        position: absolute;
+        top: -90px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 1440px;
+        height: 520px;
+        pointer-events: none;
+        z-index: 0;
+        background:
+          radial-gradient(320px 210px at 14% 56%, rgba(208, 255, 0, 0.26), rgba(208, 255, 0, 0.04) 55%, transparent 75%),
+          radial-gradient(320px 210px at 86% 56%, rgba(208, 255, 0, 0.26), rgba(208, 255, 0, 0.04) 55%, transparent 75%);
+        filter: blur(8px);
+      }
+      .rit-hero-wing-mark {
+        position: absolute;
+        top: 32px;
+        width: 300px;
+        height: 300px;
+        opacity: 0.09;
+        pointer-events: none;
+        z-index: 0;
+      }
+      .rit-hero-wing-mark.left {
+        left: -130px;
+        transform: rotate(-12deg) scaleX(-1);
+      }
+      .rit-hero-wing-mark.right {
+        right: -130px;
+        transform: rotate(12deg);
+      }
+      .rit-hero-center {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+      }
+      .rit-hero-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 18px;
+        border-radius: 999px;
+        background: var(--off-pill-bg);
+        border: 1px solid var(--off-pill-border);
+        color: var(--off-text);
+        font-size: 14px;
+        font-weight: 500;
+        margin-bottom: 24px;
+      }
+      .rit-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--off-dot);
+        flex-shrink: 0;
+      }
+      h1 {
+        margin: 0 0 18px;
+        max-width: 860px;
+        font-size: clamp(36px, 5vw, 58px);
+        font-weight: 600;
+        line-height: 1.08;
+        letter-spacing: -0.035em;
+      }
+      .rit-hero-sub {
+        margin: 0 0 18px;
+        max-width: 680px;
+        font-size: clamp(15.5px, 1.35vw, 17.5px);
+        line-height: 1.6;
+        color: var(--off-muted);
+      }
+      .offline-status {
+        margin: 0 0 28px;
+        min-height: 22px;
+        font-size: 14.5px;
+        font-weight: 600;
+        color: var(--off-cta-ink);
+      }
+      .rit-hero-ctas {
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 24px;
-        background: #000000;
-        color: #f5f5f7;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        gap: 14px;
+        flex-wrap: wrap;
       }
-      .offline-card {
-        width: 100%;
-        max-width: 440px;
-        background: #141416;
-        border: 1px solid rgba(255, 255, 255, 0.12);
+      .rit-bento-section {
+        padding: 8px 0 64px;
+        position: relative;
+        z-index: 2;
+      }
+      .rit-bento-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 20px;
+      }
+      .rit-card {
+        background: var(--off-card);
+        border: 1px solid var(--off-border);
         border-radius: 20px;
-        padding: 32px 28px;
-        text-align: center;
+        padding: 26px 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 18px;
       }
-      .offline-logo {
-        height: 36px;
-        width: auto;
-        margin-bottom: 20px;
+      .rit-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
       }
-      .offline-badge {
-        display: inline-block;
-        padding: 6px 14px;
+      .rit-num-pill {
+        padding: 5px 14px;
         border-radius: 999px;
-        background: rgba(255, 69, 58, 0.14);
-        border: 1px solid rgba(255, 69, 58, 0.35);
-        color: #ff6961;
+        background: var(--off-pill-bg);
+        border: 1px solid var(--off-pill-border);
         font-size: 14px;
         font-weight: 600;
-        margin-bottom: 16px;
       }
-      h1 {
-        margin: 0 0 10px;
-        font-size: 22px;
-        font-weight: 700;
-        line-height: 1.3;
+      .rit-card-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: var(--off-lime);
+        color: #080808;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
       }
-      p {
-        margin: 0 0 24px;
-        color: #a1a1aa;
-        font-size: 16px;
+      .rit-card h2 {
+        margin: 0 0 6px;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+      .rit-card p {
+        margin: 0;
+        font-size: 14px;
         line-height: 1.55;
+        color: var(--off-muted);
       }
-      .offline-btn {
-        appearance: none;
-        width: 100%;
-        border: 0;
-        border-radius: 12px;
-        padding: 14px 20px;
-        background: #d0ff00;
-        color: #000000;
-        font-size: 16px;
-        font-weight: 700;
-        cursor: pointer;
+      .rit-card-tag {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--off-cta-ink);
       }
-      .offline-btn:active {
-        opacity: 0.9;
+      .rit-footer {
+        padding: 28px 0 36px;
+        border-top: 1px solid var(--off-border);
+      }
+      .rit-footer-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+      .rit-footer-legal {
+        font-size: 12px;
+        color: var(--off-muted);
+      }
+      .rit-footer-links {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        font-size: 14px;
+        color: var(--off-muted);
+      }
+      @media (max-width: 900px) {
+        .rit-bento-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 680px) {
+        .rit-container {
+          padding: 0 18px;
+        }
+        .rit-hero-wings {
+          display: none;
+        }
+        .rit-hero {
+          padding: 44px 0 32px;
+        }
+        .rit-hero-ctas {
+          width: 100%;
+          flex-direction: column;
+        }
+        .rit-hero-ctas .btn-lime-glow,
+        .rit-hero-ctas .btn-dark-specialist {
+          width: 100%;
+          justify-content: space-between;
+        }
       }
     </style>
   </head>
   <body>
-    <main class="offline-card">
-      <img src="/rit-logo.png" alt="Rit" class="offline-logo" />
-      <div><span class="offline-badge">Sem conexão com a internet</span></div>
-      <h1>Não foi possível carregar o Painel</h1>
-      <p>
-        Verifique sua conexão Wi-Fi ou dados móveis. Para evitar a exibição de treinos, alunos ou saldos desatualizados,
-        o painel requer conexão ativa com o servidor.
-      </p>
-      <a href="/painel" class="offline-btn" style="display: inline-block; text-decoration: none;">
-        Tentar reconectar
-      </a>
-    </main>
+    <div class="rit-page">
+      <header class="rit-navbar">
+        <div class="rit-container rit-navbar-inner">
+          <a href="/" class="rit-brand" aria-label="Rit">
+            <picture>
+              <source srcset="/rit-logo-light.png" media="(prefers-color-scheme: light)" />
+              <img src="/rit-logo.png" alt="Rit" />
+            </picture>
+          </a>
+          <a href="/painel" class="btn-lime-glow">
+            <span>Painel</span>
+            <span class="btn-circle-icon">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7" /><polyline points="7 7 17 7 17 17" /></svg>
+            </span>
+          </a>
+        </div>
+      </header>
+
+      <main class="rit-hero">
+        <div class="rit-container rit-hero-wrap">
+          <div class="rit-hero-wings" aria-hidden="true"></div>
+          <svg class="rit-hero-wing-mark left" viewBox="88 152 336 218" aria-hidden="true">
+            <path fill="#D0FF00" d="M124 210 L164 171 Q168 168 174 168 L353 168 A53.5 53.5 0 0 1 353 275 L242 275 Q235 275 230 280 L179 327 Q175 331 168 331 L103 331 L192 243 Q197 239 205 239 L342 239 A14.5 14.5 0 0 0 342 210 Z"/>
+            <path fill="#D0FF00" d="M240 286 L309 286 L380 354 L317 354 Q311 354 307 350 Z"/>
+          </svg>
+          <svg class="rit-hero-wing-mark right" viewBox="88 152 336 218" aria-hidden="true">
+            <path fill="#D0FF00" d="M124 210 L164 171 Q168 168 174 168 L353 168 A53.5 53.5 0 0 1 353 275 L242 275 Q235 275 230 280 L179 327 Q175 331 168 331 L103 331 L192 243 Q197 239 205 239 L342 239 A14.5 14.5 0 0 0 342 210 Z"/>
+            <path fill="#D0FF00" d="M240 286 L309 286 L380 354 L317 354 Q311 354 307 350 Z"/>
+          </svg>
+
+          <div class="rit-hero-center">
+            <div class="rit-hero-pill">
+              <span class="rit-dot" aria-hidden="true"></span>
+              <span>Sem conexão com a internet</span>
+            </div>
+
+            <h1>Não foi possível carregar o Painel</h1>
+
+            <p class="rit-hero-sub">
+              Seus treinos, alunos e dados continuam salvos com segurança no servidor. Assim que a internet voltar, a página será atualizada automaticamente.
+            </p>
+
+            <p id="offline-status" class="offline-status" aria-live="polite">
+              Aguardando retorno da conexão...
+            </p>
+
+            <div class="rit-hero-ctas">
+              <button id="offline-retry-btn" type="button" class="btn-lime-glow">
+                <span>Tentar novamente</span>
+                <span class="btn-circle-icon">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7" /><polyline points="7 7 17 7 17 17" /></svg>
+                </span>
+              </button>
+
+              <a href="/" class="btn-dark-specialist">
+                <span>Ir para a Página Inicial</span>
+                <span class="btn-circle-lime">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20h14V9.5" /></svg>
+                </span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <section class="rit-bento-section" aria-label="Garantias offline">
+        <div class="rit-container">
+          <div class="rit-bento-grid">
+            <div class="rit-card">
+              <div class="rit-card-top">
+                <span class="rit-num-pill">01</span>
+                <span class="rit-card-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.6 5 6.2v5.5c0 4 2.9 7.5 7 8.7 4.1-1.2 7-4.7 7-8.7V6.2Z" /></svg>
+                </span>
+              </div>
+              <div>
+                <h2>Dados 100% preservados</h2>
+                <p>Fichas, alunos, cobranças e histórico permanecem intactos na nuvem do Rit.</p>
+              </div>
+              <span class="rit-card-tag">Proteção ativa</span>
+            </div>
+
+            <div class="rit-card">
+              <div class="rit-card-top">
+                <span class="rit-num-pill">02</span>
+                <span class="rit-card-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 5v4h4" /><path d="M4 13a8.1 8.1 0 0 0 15.5 2M20 19v-4h-4" /></svg>
+                </span>
+              </div>
+              <div>
+                <h2>Retorno automático</h2>
+                <p>Assim que seu Wi-Fi ou 4G estabilizar, esta aba recarrega sozinha para o painel.</p>
+              </div>
+              <span class="rit-card-tag">Escuta online ativa</span>
+            </div>
+
+            <div class="rit-card">
+              <div class="rit-card-top">
+                <span class="rit-num-pill">03</span>
+                <span class="rit-card-icon">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" /></svg>
+                </span>
+              </div>
+              <div>
+                <h2>Suporte direto Rit</h2>
+                <p>Precisa de suporte urgente da implantação? Nosso atendimento continua pelo WhatsApp.</p>
+              </div>
+              <a class="rit-card-tag" href="https://wa.me/5591985561302" target="_blank" rel="noopener noreferrer">
+                Abrir WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="rit-footer">
+        <div class="rit-container rit-footer-inner">
+          <div class="rit-footer-legal">© 2026 RIT Tecnologia — Plataforma de Gestão de Treinos • Seu treino, no seu ritmo.</div>
+          <div class="rit-footer-links">
+            <a href="/termos">Termos</a>
+            <a href="/privacidade">Privacidade</a>
+          </div>
+        </div>
+      </footer>
+    </div>
+    <script src="/offline.js" defer></script>
   </body>
 </html>

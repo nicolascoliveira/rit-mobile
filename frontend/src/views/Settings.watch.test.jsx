@@ -63,6 +63,7 @@ globalThis.__APP_VERSION__ ??= 'test'
 
 let host, root
 beforeEach(() => {
+  vi.stubEnv('VITE_FULL_SURFACE', '1')
   mocks.S = { unit: 'kg', restSec: 90, restPauseSec: 15, sound: false, effort: 'none', gifSize: 'full', workouts: [], routines: [], exWeights: {} }
   mocks.MOBILE = true
   mocks.android = false
@@ -71,6 +72,7 @@ beforeEach(() => {
   root = createRoot(host)
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   act(() => root.unmount())
   host.remove()
   delete globalThis.Capacitor

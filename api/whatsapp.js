@@ -19,6 +19,12 @@ import crypto from 'node:crypto';
 import { Agent as UndiciAgent, fetch as undiciFetch } from 'undici';
 
 const NATIVE_GLOBAL_FETCH = globalThis.fetch;
+
+function formatTrainerLabel(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  return /^(prof\.?|profa\.?|professor|professora)\b/i.test(clean) ? clean : `Prof. ${clean}`;
+}
 import { getTenant, resolveTenantEvolutionSettings } from './tenants.js';
 import {
   getSqliteInstance,
@@ -2007,7 +2013,9 @@ export function formatChurnRecoveryWhatsAppMessage({
   trainerName = ''
 }) {
   const firstName = String(studentName || 'Aluno').trim().split(' ')[0];
-  const senderIdentity = trainerName ? `o Prof. *${trainerName}* da *${tenantName}*` : `a equipe da *${tenantName}*`;
+  const profLbl = formatTrainerLabel(trainerName);
+  const profArt = /^profa\b/i.test(profLbl) ? 'a' : 'o';
+  const senderIdentity = profLbl ? `${profArt} *${profLbl}* da *${tenantName}*` : `a equipe da *${tenantName}*`;
   const absenceLine = daysInactive && Number(daysInactive) > 0
     ? `Notamos que já faz *${daysInactive} dias* desde o seu último treino registrado.`
     : `Sentimos sua falta nos treinos desta semana!`;
@@ -2153,7 +2161,7 @@ export function formatWeeklyCheckinWhatsAppMessage({
   trainerName = ''
 }) {
   const firstName = String(studentName || 'Aluno').trim().split(' ')[0];
-  const sender = trainerName ? `Prof. *${trainerName}* (${tenantName})` : `equipe da *${tenantName}*`;
+  const sender = trainerName ? `*${formatTrainerLabel(trainerName)}* (${tenantName})` : `equipe da *${tenantName}*`;
   const freqLine = plannedDays > 0
     ? `*${workoutsCount} de ${plannedDays}* treinos planejados concluídos na semana`
     : `*${workoutsCount}* treino(s) concluído(s) na semana`;
@@ -2211,7 +2219,7 @@ export function formatAssessmentSummaryWhatsAppMessage({
   tenantName = 'Academia'
 }) {
   const firstName = String(studentName || 'Aluno').trim().split(' ')[0];
-  const sender = trainerName ? `Prof. *${trainerName}* (${tenantName})` : `equipe da *${tenantName}*`;
+  const sender = trainerName ? `*${formatTrainerLabel(trainerName)}* (${tenantName})` : `equipe da *${tenantName}*`;
   const lines = [
     `📏 *Avaliação Física Atualizada - ${firstName}*`,
     `Registrada por ${sender}${dateStr ? ` em ${dateStr}` : ''}:`,
@@ -2246,7 +2254,7 @@ export function formatVideoReviewWhatsAppMessage({
   tenantName = 'Academia'
 }) {
   const firstName = String(studentName || 'Aluno').trim().split(' ')[0];
-  const sender = trainerName ? `Prof. *${trainerName}*` : `sua equipe (${tenantName})`;
+  const sender = trainerName ? `*${formatTrainerLabel(trainerName)}*` : `sua equipe (${tenantName})`;
   const title = status === 'adjust_needed'
     ? `🎯 *Ajuste Técnico no Exercício - ${exerciseName}*`
     : `✅ *Execução Aprovada - ${exerciseName}*`;

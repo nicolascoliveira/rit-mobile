@@ -4,15 +4,19 @@ import { Button, StatusPill, ToastHost } from './components/ui.jsx';
 import PortalTour from './components/PortalTour.jsx';
 import LandingView from './views/LandingView.jsx';
 import AuthView from './views/AuthView.jsx';
+import LegalView from './views/LegalView.jsx';
+import StatusView from './views/StatusView.jsx';
 import {
   InstallPortalPwaButton,
   IosInstallHintCard,
   OfflineStatusBanner
 } from './components/InstallPortalPwa.jsx';
 import {
-  shouldOfferPortalTour,
   clearPortalTourProgress
 } from './lib/portal-tour.js';
+import { isFullSurfaceEnabled } from './lib/mvp-flags.js';
+import { parsePortalRoute } from './lib/portal-route.js';
+import { restorePortalSession } from './lib/portal-session.js';
 import {
   portalApi,
   getStoredToken,
@@ -23,6 +27,7 @@ import {
   setStoredTheme,
   applyPortalAccent,
   getStudentAppUrl,
+  buildWhatsAppUrl,
   toast
 } from './lib/api.js';
 import {
@@ -69,40 +74,34 @@ class PortalErrorBoundary extends Component {
         this.state.error?.name === 'ChunkLoadError' ||
         /Loading chunk|Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg);
 
+      const currentTheme = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'light'
+        ? 'light'
+        : getStoredTheme();
+
       return (
-        <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, background: 'var(--bg, #000)', color: 'var(--label, #fff)' }}>
-          <div className="card" style={{ maxWidth: 420, padding: 28, textAlign: 'center' }}>
-            <h2 style={{ marginTop: 0, marginBottom: 8, fontSize: 20 }}>
-              {isChunkError ? 'Nova versão disponível' : 'Erro inesperado nesta tela'}
-            </h2>
-            <p className="muted" style={{ marginTop: 0, marginBottom: 20, fontSize: 15, lineHeight: 1.5 }}>
-              {isChunkError
-                ? 'Recarregue a página para concluir a transição da tela com os arquivos mais recentes.'
-                : 'Recarregue o painel ou volte ao início. Se persistir, verifique o console.'}
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <Button variant="primary" block onClick={() => window.location.reload()}>
-                Recarregar Painel
-              </Button>
-              {!isChunkError && (
-                <Button
-                  variant="tinted"
-                  block
-                  onClick={() => {
-                    this.setState({ hasError: false, error: null });
-                    if (isNativePortalApp()) {
-                      window.location.assign('./index.html#/painel');
-                    } else {
-                      window.location.assign('/painel');
-                    }
-                  }}
-                >
-                  Voltar ao início
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
+        <StatusView
+          kind={isChunkError ? 'chunk-update' : 'runtime-error'}
+          theme={currentTheme}
+          hasSession={Boolean(getStoredToken())}
+          supportPhone={this.props.supportPhone || '5591985561302'}
+          onRetry={() => window.location.reload()}
+          onBackToPanel={isChunkError ? undefined : () => {
+            this.setState({ hasError: false, error: null });
+            if (isNativePortalApp()) {
+              window.location.assign('./index.html#/painel');
+            } else {
+              window.location.assign('/painel');
+            }
+          }}
+          onGoHome={() => {
+            this.setState({ hasError: false, error: null });
+            if (isNativePortalApp()) {
+              window.location.assign('./index.html#/');
+            } else {
+              window.location.assign('/');
+            }
+          }}
+        />
       );
     }
     return this.props.children;
@@ -146,76 +145,17 @@ function pushPortalRoute(path, replace = false) {
   }
 }
 
-function parsePortalRoute() {
-  if (typeof window === 'undefined') {
-    return { isLoginRoute: false, authMode: 'login', signupAccountType: 'gym', tab: '' };
-  }
-  const native = isNativePortalApp();
-  const isPortalSubdomain = /^(painel|portal|admin|gestao)\./i.test(window.location.hostname || '');
-  const rawPath = native ? '' : window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
-  const rawHash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
-  const sp = new URLSearchParams(window.location.search || '');
-  const searchMode = (sp.get('mode') || '').toLowerCase();
-  const searchType = (sp.get('tipo') || sp.get('type') || '').toLowerCase();
-
-  // Suporta /painel/<aba>, /<aba> ou legado #<aba>
-  let route = rawPath || rawHash;
-  if (route.startsWith('painel/')) {
-    route = route.slice('painel/'.length);
-  }
-  if (route === 'branding' || route === 'configuracoes' || route === 'configuracao') {
-    route = 'settings';
-  }
-
-  const isKnownTab = SUPER_NAV.some(i => i.id === route) || GYM_NAV.some(i => i.id === route);
-  const isSignupRoute =
-    rawPath === 'cadastro' ||
-    rawPath === 'criar-conta' ||
-    rawPath === 'signup' ||
-    rawHash === 'cadastro' ||
-    rawHash === 'criar-conta' ||
-    rawHash === 'signup' ||
-    searchMode === 'signup' ||
-    searchMode === 'cadastro';
-
-  const isForgotRoute =
-    rawPath === 'recuperar-senha' ||
-    rawPath === 'esqueci-senha' ||
-    rawHash === 'recuperar-senha' ||
-    rawHash === 'esqueci-senha' ||
-    searchMode === 'forgot' ||
-    searchMode === 'recuperar';
-
-  const isLoginRoute =
-    native ||
-    isSignupRoute ||
-    isForgotRoute ||
-    rawPath === 'login' ||
-    rawPath === 'entrar' ||
-    rawPath === 'painel' ||
-    rawPath === 'setup-superadmin' ||
-    rawPath.startsWith('painel/') ||
-    rawHash === 'login' ||
-    rawHash === 'entrar' ||
-    rawHash === 'setup-superadmin' ||
-    isKnownTab ||
-    (isPortalSubdomain && rawPath !== 'site' && rawHash !== 'site');
-
-  return {
-    isLoginRoute,
-    authMode: isSignupRoute ? 'signup' : (isForgotRoute ? 'forgot' : 'login'),
-    signupAccountType: searchType === 'personal' ? 'personal' : 'gym',
-    tab: isKnownTab ? route : ''
-  };
-}
-
 function PortalApp() {
   const [theme, setTheme] = useState(() => setStoredTheme(getStoredTheme()));
+  const [legalDoc, setLegalDoc] = useState(() => parsePortalRoute().legalDoc);
+  const [isNotFound, setIsNotFound] = useState(() => parsePortalRoute().isNotFound);
   const [showLogin, setShowLogin] = useState(() => parsePortalRoute().isLoginRoute);
   const [authMode, setAuthMode] = useState(() => parsePortalRoute().authMode);
   const [signupAccountType, setSignupAccountType] = useState(() => parsePortalRoute().signupAccountType);
   const [tourSession, setTourSession] = useState(null);
-  const [booting, setBooting] = useState(() => Boolean(parsePortalRoute().isLoginRoute || getStoredToken()));
+  const [booting, setBooting] = useState(() => Boolean(!parsePortalRoute().legalDoc && !parsePortalRoute().isNotFound && (parsePortalRoute().isLoginRoute || getStoredToken())));
+  const [bootConnectionError, setBootConnectionError] = useState(false);
+  const [bootAttempt, setBootAttempt] = useState(0);
   const [bootstrap, setBootstrap] = useState(null);
   const [user, setUser] = useState(null);
   const [activeTenant, setActiveTenant] = useState(null);
@@ -235,12 +175,14 @@ function PortalApp() {
   const [gymKpis, setGymKpis] = useState({});
 
   const selectSuperTab = useCallback(tab => {
+    setIsNotFound(false);
     setSuperTab(tab);
     const nextPath = tab === 'overview' ? '/painel' : `/painel/${tab}`;
     pushPortalRoute(nextPath, true);
   }, []);
 
   const selectGymTab = useCallback(tab => {
+    setIsNotFound(false);
     setGymTab(tab);
     const nextPath = tab === 'dashboard' ? '/painel' : `/painel/${tab}`;
     pushPortalRoute(nextPath, true);
@@ -279,7 +221,9 @@ function PortalApp() {
 
   useEffect(() => {
     const syncFromUrl = () => {
-      const { isLoginRoute, authMode: nextMode, signupAccountType: nextType, tab } = parsePortalRoute();
+      const { isLoginRoute, isNotFound: nextNotFound, authMode: nextMode, signupAccountType: nextType, tab, legalDoc: nextLegal } = parsePortalRoute();
+      setIsNotFound(Boolean(nextNotFound));
+      setLegalDoc(nextLegal || null);
       setShowLogin(isLoginRoute);
       setAuthMode(nextMode);
       setSignupAccountType(nextType);
@@ -296,10 +240,16 @@ function PortalApp() {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const isLandingVisible = !booting && !user && !showLogin && !isPortalSubdomain;
-    document.title = isLandingVisible
-      ? 'Rit — Gestão de Treinos e Alunos para Academias e Personal Trainers'
-      : 'Rit — Central de Gestão (Academias & Personal Trainers)';
+    const isLandingVisible = !isNotFound && !bootConnectionError && !booting && !user && !showLogin && !isPortalSubdomain;
+    if (isNotFound) {
+      document.title = 'Página não encontrada (404) — Rit';
+    } else if (bootConnectionError) {
+      document.title = 'Reconectando ao servidor — Rit';
+    } else {
+      document.title = isLandingVisible
+        ? 'Rit — Gestão de Treinos e Alunos para Academias e Personal Trainers'
+        : 'Rit — Central de Gestão (Academias & Personal Trainers)';
+    }
     const robotsMeta = document.querySelector('meta[name="robots"]');
     if (robotsMeta) {
       robotsMeta.setAttribute(
@@ -309,7 +259,7 @@ function PortalApp() {
           : 'noindex, nofollow'
       );
     }
-  }, [booting, user, showLogin, isPortalSubdomain]);
+  }, [isNotFound, bootConnectionError, booting, user, showLogin, isPortalSubdomain]);
 
   const refreshBootstrap = useCallback(async () => {
     try {
@@ -321,15 +271,27 @@ function PortalApp() {
     }
   }, []);
 
+  const retryBoot = useCallback(() => {
+    setBootConnectionError(false);
+    setBooting(true);
+    setBootAttempt(n => n + 1);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       await refreshBootstrap();
       const token = getStoredToken();
       if (token) {
-        try {
-          const me = await portalApi('/api/saas/auth/me');
-          if (!cancelled && me?.user) {
+        const session = await restorePortalSession({
+          fetchMe: () => portalApi('/api/saas/auth/me'),
+          clearToken: () => setStoredToken(''),
+          clearTenantOverride: () => setTenantOverride('')
+        });
+        if (!cancelled) {
+          if (session.ok && session.data?.user) {
+            const me = session.data;
+            setBootConnectionError(false);
             setUser(me.user);
             if (me.user.saasRole === 'superadmin') {
               const savedOverride = getTenantOverride();
@@ -345,16 +307,17 @@ function PortalApp() {
                 setGymTab('billing');
               }
             }
+          } else if (session.connectionError) {
+            setBootConnectionError(true);
+          } else {
+            setBootConnectionError(false);
           }
-        } catch {
-          setStoredToken('');
-          setTenantOverride('');
         }
       }
       if (!cancelled) setBooting(false);
     })();
     return () => { cancelled = true; };
-  }, [refreshBootstrap]);
+  }, [refreshBootstrap, bootAttempt]);
 
   const isSuperUser = user?.saasRole === 'superadmin';
   const isGymMode = Boolean(user && (!isSuperUser || activeTenant));
@@ -385,37 +348,11 @@ function PortalApp() {
   }, [isGymMode, activeTenant?.branding?.primaryColor, theme]);
 
   useEffect(() => {
-    const tenantLocked = Boolean(
-      activeTenant?.accessBlocked ||
-      activeTenant?.status === 'past_due' ||
-      (activeTenant?.status === 'trial' &&
-        activeTenant?.trialEndsAt &&
-        Date.parse(activeTenant.trialEndsAt) <= Date.now())
-    );
-    if (!isGymMode || isSuperUser || tenantLocked) return undefined;
-    if (autoTourCheckedRef.current) return undefined;
-    autoTourCheckedRef.current = true;
-
-    const isNew = pendingNewSignupRef.current;
+    // Desativamos a abertura automática do tour de 11 passos no 1º login:
+    // o dashboard já exibe o Checklist de Ativação em 3 passos e mantém "Tour Guiado" na topbar.
     pendingNewSignupRef.current = false;
-    const timer = setTimeout(() => {
-      if (isNew) {
-        setTourSession({ kind: 'offer', isNewSignup: true });
-        return;
-      }
-      const { offer, resumeStep } = shouldOfferPortalTour();
-      if (offer === 'fresh') setTourSession({ kind: 'offer' });
-      else if (offer === 'resume') setTourSession({ kind: 'resume', resumeStep });
-    }, isNew ? 420 : 850);
-
-    return () => clearTimeout(timer);
-  }, [
-    isGymMode,
-    isSuperUser,
-    activeTenant?.accessBlocked,
-    activeTenant?.status,
-    activeTenant?.trialEndsAt
-  ]);
+    autoTourCheckedRef.current = true;
+  }, [isGymMode, isSuperUser]);
 
   const handleToggleTheme = () => {
     const next = setStoredTheme(theme === 'dark' ? 'light' : 'dark');
@@ -428,6 +365,7 @@ function PortalApp() {
   const openAuthPortal = useCallback((mode = 'login', accountType = 'gym') => {
     const nextMode = mode === 'signup' ? 'signup' : 'login';
     const nextType = accountType === 'personal' ? 'personal' : 'gym';
+    setIsNotFound(false);
     setAuthMode(nextMode);
     setSignupAccountType(nextType);
     const targetUrl = nextMode === 'signup'
@@ -442,6 +380,8 @@ function PortalApp() {
 
   const handleAuthenticated = res => {
     if (!res?.token || !res?.user) return;
+    setIsNotFound(false);
+    setBootConnectionError(false);
     setStoredToken(res.token);
     setUser(res.user);
     if (res.user.saasRole === 'superadmin') {
@@ -544,6 +484,71 @@ function PortalApp() {
     }
   }, []);
 
+  const openLegalRoute = useCallback(doc => {
+    const nextDoc = doc === 'privacy' ? 'privacy' : 'terms';
+    setIsNotFound(false);
+    setLegalDoc(nextDoc);
+    pushPortalRoute(nextDoc === 'privacy' ? '/privacidade' : '/termos', false);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  if (legalDoc) {
+    return (
+      <>
+        <LegalView
+          doc={legalDoc}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onSwitchDoc={nextDoc => openLegalRoute(nextDoc)}
+          onBack={() => {
+            setLegalDoc(null);
+            if (typeof window !== 'undefined' && window.history.length > 1) {
+              window.history.back();
+            } else {
+              pushPortalRoute('/', true);
+            }
+          }}
+        />
+        <ToastHost />
+      </>
+    );
+  }
+
+  if (isNotFound) {
+    const hasPortalSession = Boolean(user || getStoredToken());
+    return (
+      <>
+        <StatusView
+          kind="404"
+          theme={theme}
+          hasSession={hasPortalSession}
+          platform={bootstrap?.platform || null}
+          supportPhone={bootstrap?.platform?.supportPhone || '5591985561302'}
+          onBackToPanel={() => {
+            setIsNotFound(false);
+            pushPortalRoute('/painel', false);
+            if (!user) setShowLogin(true);
+          }}
+          onGoHome={() => {
+            setIsNotFound(false);
+            if (isNativePortalApp()) {
+              openStudentNativeApp();
+              return;
+            }
+            if (isPortalSubdomain && typeof window !== 'undefined') {
+              const rootHost = window.location.hostname.replace(/^(painel|portal|admin|gestao)\./i, '');
+              window.location.href = `${window.location.protocol}//${rootHost}/`;
+              return;
+            }
+            setShowLogin(false);
+            pushPortalRoute('/', false);
+          }}
+        />
+        <ToastHost />
+      </>
+    );
+  }
+
   if (booting) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -560,11 +565,35 @@ function PortalApp() {
     );
   }
 
+  if (bootConnectionError && !user) {
+    return (
+      <>
+        <StatusView
+          kind="connection-error"
+          theme={theme}
+          hasSession={Boolean(getStoredToken())}
+          platform={bootstrap?.platform || null}
+          supportPhone={bootstrap?.platform?.supportPhone || '5591985561302'}
+          onRetry={retryBoot}
+          onGoHome={() => {
+            setBootConnectionError(false);
+            setIsNotFound(false);
+            setShowLogin(false);
+            pushPortalRoute('/', false);
+          }}
+        />
+        <ToastHost />
+      </>
+    );
+  }
+
   if (!user) {
     if (!showLogin) {
       return (
         <>
           <LandingView
+            platform={bootstrap?.platform}
+            onOpenLegal={openLegalRoute}
             onOpenLogin={() => openAuthPortal('login', 'gym')}
             onOpenSignup={({ accountType = 'gym' } = {}) => openAuthPortal('signup', accountType)}
           />
@@ -576,6 +605,7 @@ function PortalApp() {
       <>
         <AuthView
           bootstrap={bootstrap}
+          onOpenLegal={openLegalRoute}
           onAuthenticated={handleAuthenticated}
           theme={theme}
           onToggleTheme={handleToggleTheme}
@@ -603,6 +633,8 @@ function PortalApp() {
   }
 
   const isPersonalTenant = isGymMode && (activeTenant?.accountType === 'personal' || String(activeTenant?.planId || '').startsWith('personal'));
+  const maxTrainers = Number(activeTenant?.limits?.maxTrainers ?? (isPersonalTenant ? 1 : 99));
+  const hideTeamTab = !isFullSurfaceEnabled() && maxTrainers === 1;
   const isTenantBillingLocked = Boolean(
     isGymMode &&
     !isSuperUser &&
@@ -613,15 +645,18 @@ function PortalApp() {
         Date.parse(activeTenant.trialEndsAt) <= Date.now()))
   );
   const navItems = isGymMode
-    ? GYM_NAV.map(item =>
-        isPersonalTenant && item.id === 'team'
-          ? { ...item, label: 'Perfil & Equipe' }
-          : isPersonalTenant && item.id === 'students'
-            ? { ...item, label: 'Alunos & Consultoria' }
-            : item
-      )
+    ? GYM_NAV
+        .filter(item => !(hideTeamTab && item.id === 'team'))
+        .map(item =>
+          isPersonalTenant && item.id === 'team'
+            ? { ...item, label: 'Perfil & Equipe' }
+            : isPersonalTenant && item.id === 'students'
+              ? { ...item, label: 'Alunos & Consultoria' }
+              : item
+        )
     : SUPER_NAV;
-  const currentTab = isGymMode ? gymTab : superTab;
+  const effectiveGymTab = hideTeamTab && gymTab === 'team' ? 'dashboard' : gymTab;
+  const currentTab = isGymMode ? effectiveGymTab : superTab;
   const badgeSource = isGymMode ? gymKpis : superMetrics;
 
   const sidebarTitle = isGymMode
@@ -886,6 +921,18 @@ function PortalApp() {
                   </a>
                 )
               )}
+              {isGymMode && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="info"
+                  onClick={() => window.dispatchEvent(new CustomEvent('rit:open-support'))}
+                  title="Ajuda rápida e suporte via WhatsApp"
+                  style={{ fontSize: 14 }}
+                >
+                  Ajuda / Suporte
+                </Button>
+              )}
               {isGymMode && !isTenantBillingLocked && (
                 <Button
                   variant="ghost"
@@ -921,7 +968,7 @@ function PortalApp() {
               {isGymMode ? (
                 <GymPanel
                   key={activeTenant?.id || user?.tenantId || 'default'}
-                  activeTab={isTenantBillingLocked ? 'billing' : gymTab}
+                  activeTab={isTenantBillingLocked ? 'billing' : effectiveGymTab}
                   onChangeTab={selectGymTab}
                   user={user}
                   tenantSlug={activeTenant?.id || user?.tenantId || 'default'}
@@ -929,6 +976,7 @@ function PortalApp() {
                   onStatsLoaded={setGymKpis}
                   demoAllowed={Boolean(bootstrap?.demoAllowed)}
                   billingLocked={isTenantBillingLocked}
+                  platform={bootstrap?.platform || null}
                 />
               ) : (
                 <SuperAdminPanel

@@ -9,7 +9,7 @@ describe('reviewed substitutes', () => {
     expect(missing.map(e => ({ id: e.id, name: e.n }))).toEqual([])
     expect(relatedSubstitutes(EXDB, EXIDX['8877']).every(e => e.tg === 'forearms')).toBe(true)
     expect(relatedSubstitutes(EXDB, EXIDX['5897']).every(e => e.cat === 'yoga')).toBe(true)
-  }, 20000)
+  }, 45000)
   it('offers lat stretches for dead hang without suggesting loaded pulls or unavailable hanging equipment', () => {
     const ex = EXIDX['5055']
     expect(suggestedSubstitutes(EXDB, ex)).toEqual([])

@@ -1,24 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { getStudentAppUrl } from '../lib/api.js';
+import { getStudentAppUrl, buildWhatsAppUrl } from '../lib/api.js';
 import '../landing.css';
 
 const LEGAL_DOCS = {
   terms: {
-    eyebrow: 'JURÍDICO • RIT TECNOLOGIA FITNESS',
-    title: 'Termos de Uso — Plataforma Rit',
-    updatedAt: 'Vigência: 2026',
+    eyebrow: 'JURÍDICO • TREINERIT',
+    title: 'Termos de Uso — Plataforma TreinerIT',
+    updatedAt: 'Versão 2026-11-v2',
     sections: [
       {
         heading: '1. Objeto e Licenciamento SaaS B2B',
-        body: 'A Rit disponibiliza infraestrutura em nuvem para gestão operacional de academias, estúdios e treinadores independentes, incluindo painel administrativo, prescrição inteligente de treinos e aplicativo web/PWA white-label para alunos.'
+        body: 'A TreinerIT disponibiliza infraestrutura em nuvem para gestão operacional de academias, estúdios e treinadores independentes, incluindo painel administrativo, prescrição inteligente de treinos e aplicativo web/PWA e nativo para alunos.'
       },
       {
         heading: '2. Responsabilidade sobre Cadastros e Treinos',
-        body: 'Cada academia contratante (tenant) é responsável pela veracidade cadastral de sua equipe e alunos, bem como pela supervisão técnica de profissionais habilitados (CREF) na prescrição de exercícios físicos.'
+        body: 'Cada academia ou personal contratante (Controlador) é responsável pela veracidade cadastral de sua equipe e alunos, bem como pela supervisão técnica de profissionais habilitados (CREF) na prescrição de exercícios físicos.'
       },
       {
         heading: '3. Assinatura, Cobrança e Cancelamento',
-        body: 'Os planos corporativos seguem periodicidade mensal conforme capacidade contratada, com faturamento processado via Mercado Pago (PIX ou boleto/link). O cancelamento pode ser solicitado pelo gestor sem multa de fidelidade, respeitando o ciclo vigente.'
+        body: 'Os planos corporativos oferecem assinatura recorrente no cartão via Mercado Pago (/preapproval) ou pagamento avulso via PIX, sem multa de fidelidade, com cancelamento self-service e direito de arrependimento de 7 dias na primeira contratação.'
       },
       {
         heading: '4. Suporte e Contato Oficial',
@@ -27,30 +27,30 @@ const LEGAL_DOCS = {
     ]
   },
   privacy: {
-    eyebrow: 'PRIVACIDADE & LGPD • RIT TECNOLOGIA FITNESS',
+    eyebrow: 'PRIVACIDADE & LGPD • TREINERIT',
     title: 'Política de Privacidade e Dados (LGPD)',
-    updatedAt: 'Conformidade Lei 13.709/2018',
+    updatedAt: 'Conformidade Lei 13.709/2018 · Versão 2026-11-v2',
     sections: [
       {
-        heading: '1. Controlador e Operador dos Dados',
-        body: 'Para dados de alunos cadastrados em uma unidade, a academia contratante atua como Controladora e a Rit atua como Operadora, tratando informações exclusivamente para execução do serviço contratado.'
+        heading: '1. Controlador e Operadora dos Dados (DPA)',
+        body: 'Para dados de alunos cadastrados em uma unidade, a academia ou personal contratante atua como Controlador(a) e a TreinerIT atua como Operadora, tratando informações exclusivamente para execução do serviço contratado.'
       },
       {
-        heading: '2. Dados Tratados na Plataforma',
-        body: 'Tratamos apenas dados necessários ao funcionamento do serviço: nome, e-mail de acesso, telefone WhatsApp (quando informado para notificações e recuperação), histórico de treinos, check-ins e métricas corporais inseridas na plataforma.'
+        heading: '2. Dados Sensíveis de Saúde (Art. 11 LGPD)',
+        body: 'Tratamos apenas dados necessários ao funcionamento do serviço: nome, e-mail, WhatsApp, histórico de treinos, cargas, peso corporal, avaliações físicas e vídeos inseridos na plataforma.'
       },
       {
-        heading: '3. Segurança e Não Compartilhamento',
-        body: 'A Rit não comercializa dados pessoais com terceiros. Comunicações trafegam criptografadas via HTTPS, senhas utilizam derivação criptográfica com salt individual (scrypt) e o acesso suporta Passkeys/WebAuthn.'
+        heading: '3. Segurança e Suboperadores',
+        body: 'A TreinerIT não comercializa dados pessoais. Operamos com isolamento multi-tenant, HTTPS, derivação scrypt, Passkeys/WebAuthn e suboperadores essenciais (Oracle Cloud OCI, Mercado Pago, provedor de e-mail e Evolution/WhatsApp).'
       },
       {
-        heading: '4. Direitos do Titular e Encarregado (DPO)',
-        body: 'Solicitações de acesso, correção, portabilidade ou exclusão de dados podem ser encaminhadas à academia vinculada ou diretamente ao nosso canal de privacidade em contato@treinerit.com.br.'
+        heading: '4. Retenção e Canal do Encarregado (DPO)',
+        body: 'Portabilidade em JSON disponível a qualquer momento, prazo de 30 dias pós-encerramento para exportação e eliminação em até 90 dias. Canal DPO: contato@treinerit.com.br.'
       }
     ]
   },
   security: {
-    eyebrow: 'INFRAESTRUTURA • RIT TECNOLOGIA FITNESS',
+    eyebrow: 'INFRAESTRUTURA • TREINERIT',
     title: 'Segurança e Disponibilidade SaaS',
     updatedAt: 'Arquitetura Isolada em Produção',
     sections: [
@@ -162,7 +162,11 @@ const FAQ_RIGHT = [
   }
 ];
 
-export default function LandingView({ onOpenLogin, onOpenSignup }) {
+export default function LandingView({ onOpenLogin, onOpenSignup, onOpenLegal, platform = null }) {
+  const legalEntityName = platform?.legalEntityName || 'TreinerIT — Plataforma de Gestão de Treinos';
+  const legalTaxId = platform?.legalTaxId || '';
+  const legalCityUf = platform?.legalCityUf || '';
+  const legalDpoEmail = platform?.legalDpoEmail || 'contato@treinerit.com.br';
   const [heroScreen, setHeroScreen] = useState(HERO_SCREENS[0].src);
   const [heroFading, setHeroFading] = useState(false);
   const [activeGallery, setActiveGallery] = useState(GALLERY_ITEMS[0]);
@@ -170,6 +174,14 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
   const [openFaq, setOpenFaq] = useState({ '001': true });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState(null);
+  const [showFloatWa, setShowFloatWa] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setShowFloatWa(window.scrollY > 400);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (!legalDoc) return undefined;
@@ -209,7 +221,17 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
         <div className="rit-topbar-inner">
           <span className="rit-topbar-text">Sua academia tem mais de 200 alunos?</span>
           <span className="rit-topbar-dot">•</span>
-          <a href="#planos" className="rit-topbar-cta">
+          <a
+            href={
+              buildWhatsAppUrl(
+                platform?.supportPhone || '5591985561302',
+                'Olá! Minha academia tem mais de 200 alunos e gostaria de conversar sobre migração para o Rit.'
+              ) || 'https://wa.me/5591985561302'
+            }
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rit-topbar-cta"
+          >
             Converse com nosso time para migrar!
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
           </a>
@@ -220,7 +242,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
       <header className="rit-navbar">
         <div className="rit-container rit-navbar-inner">
           <a href="#top" className="rit-brand" aria-label="Rit Home">
-            <img src="/landing/rit-logo-neon.png" alt="Rit — Tecnologia para o treinamento físico" fetchPriority="high" decoding="async" />
+            <img src="/landing/rit-logo-neon.png" alt="Rit — Tecnologia para o treinamento físico" fetchPriority="high" />
           </a>
 
           <nav className="rit-nav-links" aria-label="Navegação principal">
@@ -377,8 +399,8 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
 
           <div className="rit-hero-stage">
             <div className="rit-hero-wings" aria-hidden="true" />
-            <img src="/landing/rit-mark-neon.png" alt="" className="rit-hero-wing-mark left" aria-hidden="true" decoding="async" />
-            <img src="/landing/rit-mark-neon.png" alt="" className="rit-hero-wing-mark right" aria-hidden="true" decoding="async" />
+            <img src="/landing/rit-mark-neon.png" alt="" className="rit-hero-wing-mark left" aria-hidden="true" />
+            <img src="/landing/rit-mark-neon.png" alt="" className="rit-hero-wing-mark right" aria-hidden="true" />
 
             <div className="rit-tablet-bezel">
               <div className="rit-tablet-screen">
@@ -386,7 +408,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
                   src={heroScreen}
                   alt="Print real do painel operacional Rit para Academias e Personal Trainers"
                   fetchPriority="high"
-                  decoding="async"
+                 
                   style={{ opacity: heroFading ? 0.35 : 1, transition: 'opacity 0.18s ease-in-out' }}
                 />
               </div>
@@ -456,22 +478,22 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
             <div className="rit-bento-dark">
               <div className="rit-orbit-visual">
                 <div className="rit-orbit-hub">
-                  <img src="/landing/rit-mark-neon.png" alt="Símbolo Rit" loading="lazy" decoding="async" />
+                  <img src="/landing/rit-mark-neon.png" alt="Símbolo Rit" />
                 </div>
                 <div className="rit-orbit-node n1">
-                  <img src="/landing/student-pt-home.png" alt="App do aluno" loading="lazy" decoding="async" />
+                  <img src="/landing/student-pt-home.png" alt="App do aluno" />
                 </div>
                 <div className="rit-orbit-node n2">
-                  <img src="/landing/student-pt-plan.png" alt="Plano semanal" loading="lazy" decoding="async" />
+                  <img src="/landing/student-pt-plan.png" alt="Plano semanal" />
                 </div>
                 <div className="rit-orbit-node n3">
-                  <img src="/landing/student-pt-stats.png" alt="Estatísticas" loading="lazy" decoding="async" />
+                  <img src="/landing/student-pt-stats.png" alt="Estatísticas" />
                 </div>
                 <div className="rit-orbit-node n4">
-                  <img src="/landing/portal-dashboard.png" alt="Painel Web" loading="lazy" decoding="async" />
+                  <img src="/landing/portal-dashboard.png" alt="Painel Web" />
                 </div>
                 <div className="rit-orbit-node n5">
-                  <img src="/landing/rit-mark-neon.png" alt="Rit" loading="lazy" decoding="async" />
+                  <img src="/landing/rit-mark-neon.png" alt="Rit" />
                 </div>
               </div>
 
@@ -682,13 +704,13 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
               <div className="rit-phone-frame">
                 <div className="rit-phone-notch" />
                 <div className="rit-phone-screen">
-                  <img src="/landing/student-pt-home.png" alt="Print real do aplicativo mobile Rit para o aluno" loading="lazy" decoding="async" />
+                  <img src="/landing/student-pt-home.png" alt="Print real do aplicativo mobile Rit para o aluno" />
                 </div>
               </div>
               <div className="rit-phone-frame secondary">
                 <div className="rit-phone-notch" />
                 <div className="rit-phone-screen">
-                  <img src="/landing/student-pt-plan.png" alt="Print real da rotina semanal de treinos no app Rit" loading="lazy" decoding="async" />
+                  <img src="/landing/student-pt-plan.png" alt="Print real da rotina semanal de treinos no app Rit" />
                 </div>
               </div>
             </div>
@@ -740,7 +762,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
 
               <div className="rit-plan-lime-box">
                 <div className="rit-plan-lime-thumb">
-                  <img src="/landing/rit-mark-neon.png" alt="Símbolo Rit" loading="lazy" decoding="async" />
+                  <img src="/landing/rit-mark-neon.png" alt="Símbolo Rit" />
                 </div>
                 <div className="rit-plan-lime-content">
                   <h4>Condições especiais para academias e redes.</h4>
@@ -825,7 +847,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
                     <div className="rit-chat-av">LO</div>
                   </div>
                   <div className="rit-chat-msg">
-                    <div className="rit-chat-av" style={{ borderColor: '#8116E0', color: '#D0FF00' }}>PR</div>
+                    <div className="rit-chat-av" style={{ borderColor: '#27272a', color: '#D0FF00' }}>PR</div>
                     <div className="rit-chat-bubble dark">
                       <b>@Lucas</b> ficha atualizada na Rit! Já liberada no seu aplicativo para o treino de hoje.
                     </div>
@@ -845,7 +867,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
                   <p>Experiência simples e eficiente tanto para sua equipe técnica quanto para seus alunos.</p>
                 </div>
                 <div className="rit-mini-portal">
-                  <img src="/landing/portal-dashboard.png" alt="Interface do painel Rit" loading="lazy" decoding="async" />
+                  <img src="/landing/portal-dashboard.png" alt="Interface do painel Rit" />
                 </div>
               </div>
             </div>
@@ -913,7 +935,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
 
               <div className="rit-why-card rit-why-tall-visual">
                 <div className="rit-why-tall-bg">
-                  <img src="/landing/rit-coach.jpg" alt="Personal Trainer e Coach Fitness parceiro Rit" loading="lazy" decoding="async" />
+                  <img src="/landing/rit-coach.jpg" alt="Personal Trainer e Coach Fitness parceiro Rit" />
                 </div>
                 <div className="rit-why-circle-wrap">
                   <svg viewBox="0 0 200 200" className="rit-spinning-circle">
@@ -946,7 +968,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
                   <p>Visualização animada dos exercícios, orientações biomecânicas e acompanhamento de carga em cada sessão.</p>
                 </div>
                 <div className="rit-why-bottom-phone">
-                  <img src="/landing/student-pt-stats.png" alt="Tela de estatísticas e progresso no aplicativo Rit" loading="lazy" decoding="async" />
+                  <img src="/landing/student-pt-stats.png" alt="Tela de estatísticas e progresso no aplicativo Rit" />
                 </div>
               </div>
             </div>
@@ -989,8 +1011,8 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
                 <img
                   src={activeGallery.desktop}
                   alt={activeGallery.dTitle}
-                  loading="lazy"
-                  decoding="async"
+                 
+                 
                   style={{ opacity: galleryFading ? 0.35 : 1, transition: 'opacity 0.18s ease-in-out' }}
                 />
               </div>
@@ -1005,8 +1027,8 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
                 <img
                   src={activeGallery.mobile}
                   alt={activeGallery.mTitle}
-                  loading="lazy"
-                  decoding="async"
+                 
+                 
                   style={{ opacity: galleryFading ? 0.35 : 1, transition: 'opacity 0.18s ease-in-out' }}
                 />
               </div>
@@ -1019,29 +1041,31 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
         </div>
       </section>
 
-      {/* 9. TESTIMONIALS */}
+      {/* 9. REAL PRODUCT PROOF (SEM DEPOIMENTOS FICTÍCIOS) */}
       <section className="rit-testimonials-section">
         <div className="rit-container">
           <div className="rit-testimonials-head">
             <div className="rit-section-tag">
               <span className="rit-tag-icon">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><polyline points="20 6 9 17 4 12" /></svg>
               </span>
-              <span className="rit-tag-label">Depoimentos</span>
+              <span className="rit-tag-label">Pronto para operar hoje</span>
             </div>
-            <h2>Profissionais e academias que evoluíram com a Rit</h2>
+            <h2>O que já vem pronto no Rit desde o 1º minuto</h2>
           </div>
 
           <div className="rit-testi-top">
-            <div className="rit-quote-mark">“</div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: '#D0FF00', marginBottom: 10 }}>
+              01 • Biblioteca completa e modelos prontos de ficha
+            </div>
             <p className="rit-testi-text">
-              A implantação na academia foi imediata. Substituímos as fichas de papel pelo aplicativo com a nossa marca e hoje conseguimos enxergar exatamente quais alunos estão perdendo frequência antes de cancelarem a matrícula.
+              Você não começa do zero: o painel já traz 5.632 exercícios ilustrados em português e modelos de treino (A/B/C, adaptação e hipertrofia) prontos para duplicar, ajustar cargas e entregar ao aluno em menos de 5 minutos.
             </p>
             <div className="rit-testi-author">
-              <div className="rit-testi-avatar">CE</div>
+              <div className="rit-testi-avatar">5.6K</div>
               <div>
-                <b>Carlos Eduardo Mendes</b>
-                <span>Proprietário • Iron Power Matriz</span>
+                <b>Catálogo ilustrado + Estúdio de Prescrição</b>
+                <span>Séries, repetições, descanso e agenda semanal</span>
               </div>
             </div>
           </div>
@@ -1049,32 +1073,36 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
           <div className="rit-testi-grid">
             <div className="rit-testi-card">
               <div>
-                <div className="rit-quote-mark">“</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: '#D0FF00', marginBottom: 10 }}>
+                  02 • Primeiro acesso sem atrito
+                </div>
                 <p className="rit-testi-text">
-                  Organizei toda a minha carteira de consultoria online e presencial em um único painel. Monto os treinos em minutos e meus alunos elogiam a clareza das animações de execução.
+                  Cadastre o aluno e envie o link exclusivo de convite direto no WhatsApp ou exiba o QR Code na recepção. O aluno abre no celular com a marca da sua unidade, instala na tela inicial e começa a registrar cargas na hora.
                 </p>
               </div>
               <div className="rit-testi-author">
-                <div className="rit-testi-avatar">TM</div>
+                <div className="rit-testi-avatar">QR</div>
                 <div>
-                  <b>Thiago Mendes</b>
-                  <span>Personal Trainer • Consultoria & Presencial</span>
+                  <b>Link de convite + QR Code exclusivo</b>
+                  <span>App personalizado com seu nome, logo e cor</span>
                 </div>
               </div>
             </div>
 
             <div className="rit-testi-card">
               <div>
-                <div className="rit-quote-mark">“</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: '#D0FF00', marginBottom: 10 }}>
+                  03 • Acompanhamento anti-evasão
+                </div>
                 <p className="rit-testi-text">
-                  A Rit trouxe o padrão tecnológico que nosso studio precisava. O QR Code na recepção facilita o acesso do aluno no primeiro dia e a interface transmite muita confiança.
+                  Enxergue quem treinou nos últimos 7 dias, quem está sem ficha ou com treino vencendo e acione alunos ausentes pelo WhatsApp com um clique — além de planos transparentes via PIX ou cartão, sem fidelidade.
                 </p>
               </div>
               <div className="rit-testi-author">
-                <div className="rit-testi-avatar">RA</div>
+                <div className="rit-testi-avatar">7D</div>
                 <div>
-                  <b>Renata Alencar</b>
-                  <span>Gestora • Studio Pulse Boutique</span>
+                  <b>Radar de frequência e retenção</b>
+                  <span>14 dias grátis · Cancele quando quiser</span>
                 </div>
               </div>
             </div>
@@ -1139,7 +1167,7 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
         <div className="rit-container">
           <div className="rit-footer-top">
             <div className="rit-footer-brand">
-              <img src="/landing/rit-logo-neon.png" alt="Rit" loading="lazy" decoding="async" />
+              <img src="/landing/rit-logo-neon.png" alt="Rit" />
               <span className="dot">•</span>
               <span className="tagline">Seu treino, no seu ritmo.</span>
             </div>
@@ -1161,8 +1189,32 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
               <ul>
                 <li><button type="button" onClick={onOpenLogin}>Acessar Painel (Academias & Personais)</button></li>
                 <li><a href={getStudentAppUrl()} target="_blank" rel="noopener noreferrer">Acessar Aplicativo do Aluno</a></li>
-                <li><button type="button" onClick={() => setLegalDoc('terms')}>Termos de Uso</button></li>
-                <li><button type="button" onClick={() => setLegalDoc('privacy')}>Política de Privacidade e Dados</button></li>
+                <li>
+                  <a
+                    href="/termos"
+                    onClick={e => {
+                      if (onOpenLegal) {
+                        e.preventDefault();
+                        onOpenLegal('terms');
+                      }
+                    }}
+                  >
+                    Termos de Uso &amp; DPA
+                  </a>
+                </li>
+                <li>
+                  <a
+                    href="/privacidade"
+                    onClick={e => {
+                      if (onOpenLegal) {
+                        e.preventDefault();
+                        onOpenLegal('privacy');
+                      }
+                    }}
+                  >
+                    Política de Privacidade (LGPD)
+                  </a>
+                </li>
                 <li><button type="button" onClick={() => setLegalDoc('security')}>Segurança e Disponibilidade SaaS</button></li>
               </ul>
             </div>
@@ -1182,8 +1234,14 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
 
           <div className="rit-footer-bottom">
             <div className="rit-footer-legal">
-              <b>@ 2026 RIT TECNOLOGIA FITNESS LTDA — UMA PLATAFORMA. DIFERENTES FORMAS DE TREINAR.</b>
-              <span>TECNOLOGIA PARA CONECTAR QUEM OFERECE TREINAMENTO A QUEM BUSCA EVOLUÇÃO • BRASIL</span>
+              <b>© 2026 {legalEntityName}</b>
+              <span>
+                {[
+                  legalTaxId ? `CPF/CNPJ: ${legalTaxId}` : null,
+                  legalCityUf || 'BRASIL',
+                  `DPO: ${legalDpoEmail}`
+                ].filter(Boolean).join(' • ')}
+              </span>
             </div>
 
             <div className="rit-footer-managers">
@@ -1207,26 +1265,28 @@ export default function LandingView({ onOpenLogin, onOpenSignup }) {
         </div>
       </footer>
 
-      <div className="rit-wa-float">
-        <a
-          href="https://wa.me/5591985561302?text=Ol%C3%A1%2C%20gostaria%20de%20conhecer%20os%20planos%20da%20plataforma%20Rit%20para%20minha%20academia!"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="rit-wa-bubble"
-          aria-label="Abrir conversa no WhatsApp com consultor Rit"
-        >
-          Oi, está com dúvidas?
-        </a>
-        <a
-          href="https://wa.me/5591985561302?text=Ol%C3%A1%2C%20gostaria%20de%20conhecer%20os%20planos%20da%20plataforma%20Rit%20para%20minha%20academia!"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="rit-wa-btn"
-          aria-label="Falar com consultor Rit via WhatsApp"
-        >
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" /></svg>
-        </a>
-      </div>
+      {showFloatWa && (
+        <div className="rit-wa-float">
+          <a
+            href="https://wa.me/5591985561302?text=Ol%C3%A1%2C%20gostaria%20de%20conhecer%20os%20planos%20da%20plataforma%20Rit%20para%20minha%20academia!"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rit-wa-bubble"
+            aria-label="Abrir conversa no WhatsApp com consultor Rit"
+          >
+            Oi, está com dúvidas?
+          </a>
+          <a
+            href="https://wa.me/5591985561302?text=Ol%C3%A1%2C%20gostaria%20de%20conhecer%20os%20planos%20da%20plataforma%20Rit%20para%20minha%20academia!"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rit-wa-btn"
+            aria-label="Falar com consultor Rit via WhatsApp"
+          >
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" /></svg>
+          </a>
+        </div>
+      )}
 
       {legalDoc && LEGAL_DOCS[legalDoc] && (
         <div

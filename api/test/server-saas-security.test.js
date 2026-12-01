@@ -7,7 +7,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { boundPort } from './helpers.mjs';
 import { listTenants } from '../tenants.js';
-import { loadCoreDbFromSqlite } from '../sqlite.js';
+import { loadCoreDbFromSqlite, closeSqliteInstance } from '../sqlite.js';
 
 const API_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -44,6 +44,7 @@ test('server.js HTTP security: subdomain/PORTAL_URL CSRF, per-tenant inviteOnly,
   const { child, getLog } = spawnTestServer(dataDir);
   t.after(() => {
     try { child.kill('SIGKILL'); } catch {}
+    closeSqliteInstance(dataDir);
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -365,6 +366,7 @@ test('clean-demo-data CLI removes demo tenants cleanly via deleteKv while keepin
     assert.equal(core.users.some(u => u.email === 'bruno@arenacross.com.br'), false);
   } finally {
     try { child.kill('SIGKILL'); } catch {}
+    closeSqliteInstance(dataDir);
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
@@ -377,6 +379,7 @@ test('Etapa 4 HTTP lock: expired trial & past_due block students/trainers/operat
   const { child, getLog } = spawnTestServer(dataDir);
   t.after(() => {
     try { child.kill('SIGKILL'); } catch {}
+    closeSqliteInstance(dataDir);
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 

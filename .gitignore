@@ -29,6 +29,7 @@ node_modules/
 node_modules
 .claude/
 .agents/
+.codegraph/
 .superpowers/
 brag-*
 founder/
@@ -62,3 +63,7 @@ assets/tee/
 assets/bmc-cover*
 # scripts/pdf/render-samples.mjs output (npm run pdf:check)
 frontend/pdf-samples/
+
+# Local mobile build artifacts and commercial presentation kit
+out/
+kit-captacao-academias/

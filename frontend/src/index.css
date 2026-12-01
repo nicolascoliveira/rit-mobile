@@ -3306,9 +3306,11 @@ button.wl-summary{width:100%;padding:0 0 10px;text-align:start;border-radius:var
   box-sizing: border-box;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 440px) {
   .rit-auth-shell {
     margin: -12px -16px;
+    max-width: none;
+    width: calc(100% + 32px);
     min-height: calc(100dvh - var(--sat, 0px) - var(--sab, 0px));
     border-radius: 0;
     border: none;
@@ -3736,6 +3738,444 @@ button.wl-summary{width:100%;padding:0 0 10px;text-align:start;border-radius:var
 
 .rit-auth-sheet .rit-auth-input {
   height: 46px;
+}
+
+/* ============================================================================
+   Rit Auth V8 (login-version-8 adapted — 5 screens: Login, Register, Forgot, OTP, Reset)
+   ============================================================================ */
+.rit-auth-v8-stage {
+  --v8-card: #111113;
+  --v8-card-border: rgba(255, 255, 255, 0.09);
+  --v8-card-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  --v8-glow: radial-gradient(ellipse 380px 180px at 50% -4%, rgba(208, 255, 0, 0.18), transparent 72%);
+  --v8-ink: #FEFFFC;
+  --v8-muted: #a1a1aa;
+  --v8-link: #D0FF00;
+  --v8-field-bg: #18191c;
+  --v8-field-border: rgba(255, 255, 255, 0.11);
+  --v8-provider-bg: #17181b;
+  --v8-provider-border: rgba(255, 255, 255, 0.12);
+  --v8-divider: rgba(255, 255, 255, 0.12);
+  --v8-note-bg: #16171a;
+  --v8-note-border: rgba(255, 255, 255, 0.08);
+  min-height: calc(100dvh - 24px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 16px;
+  box-sizing: border-box;
+}
+
+:root[data-theme="light"] .rit-auth-v8-stage {
+  --v8-card: #ffffff;
+  --v8-card-border: rgba(8, 8, 8, 0.08);
+  --v8-card-shadow: 0 18px 52px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04);
+  --v8-glow: radial-gradient(ellipse 380px 180px at 50% -4%, rgba(208, 255, 0, 0.24), transparent 72%);
+  --v8-ink: #080808;
+  --v8-muted: #52525b;
+  --v8-link: #15803d;
+  --v8-field-bg: #f8f9f7;
+  --v8-field-border: rgba(8, 8, 8, 0.12);
+  --v8-provider-bg: #ffffff;
+  --v8-provider-border: rgba(8, 8, 8, 0.12);
+  --v8-divider: rgba(8, 8, 8, 0.12);
+  --v8-note-bg: #f4f5f2;
+  --v8-note-border: rgba(8, 8, 8, 0.08);
+}
+
+.rit-auth-v8-card {
+  width: 100%;
+  max-width: 440px;
+  border-radius: 24px;
+  border: 1px solid var(--v8-card-border);
+  background: var(--v8-glow), var(--v8-card);
+  box-shadow: var(--v8-card-shadow);
+  padding: 34px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  color: var(--v8-ink);
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.rit-auth-v8-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.rit-auth-v8-logo img.rit-logo-img {
+  height: 34px;
+  width: auto;
+  max-width: 160px;
+  object-fit: contain;
+  display: block;
+}
+
+.rit-auth-v8-logo img.tenant-logo-img {
+  width: 58px;
+  height: 58px;
+  border-radius: 14px;
+  object-fit: cover;
+  display: block;
+}
+
+.rit-auth-v8-tenant-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--v8-ink);
+  letter-spacing: -0.01em;
+}
+
+.rit-auth-v8-intro {
+  margin-bottom: 20px;
+}
+
+.rit-auth-v8-intro h1 {
+  margin: 0 0 8px;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--v8-ink);
+}
+
+.rit-auth-v8-intro p {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.48;
+  letter-spacing: -0.01em;
+  color: var(--v8-muted);
+}
+
+.rit-auth-v8-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rit-auth-v8-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.rit-auth-v8-input {
+  width: 100%;
+  min-height: 48px;
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--v8-field-border);
+  background: var(--v8-field-bg);
+  color: var(--v8-ink);
+  font-size: 15px;
+  font-weight: 500;
+  font-family: inherit;
+  box-sizing: border-box;
+  transition: border-color var(--fast) var(--ease);
+}
+
+.rit-auth-v8-input::placeholder {
+  color: var(--v8-muted);
+  opacity: 0.78;
+}
+
+.rit-auth-v8-input:focus {
+  outline: none;
+  border-color: var(--v8-link);
+}
+
+.rit-auth-v8-input.with-eye {
+  padding-right: 46px;
+}
+
+.rit-auth-v8-input.invite-code {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+
+.rit-auth-v8-eye {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v8-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.rit-auth-v8-eye.active {
+  color: var(--v8-link);
+}
+
+.rit-auth-v8-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-top: 14px;
+}
+
+.rit-auth-v8-check {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--v8-muted);
+  cursor: pointer;
+}
+
+.rit-auth-v8-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: #D0FF00;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.rit-auth-v8-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v8-link);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.rit-auth-v8-link:hover {
+  text-decoration: underline;
+}
+
+.rit-auth-v8-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.rit-auth-v8-primary {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 0;
+  background: #D0FF00;
+  color: #080808;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  text-decoration: none;
+  box-sizing: border-box;
+  transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.rit-auth-v8-primary:hover:not(:disabled) {
+  opacity: 0.94;
+}
+
+.rit-auth-v8-primary:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.rit-auth-v8-divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--v8-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.rit-auth-v8-divider::before,
+.rit-auth-v8-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--v8-divider);
+}
+
+.rit-auth-v8-provider {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--v8-provider-border);
+  background: var(--v8-provider-bg);
+  color: var(--v8-ink);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.rit-auth-v8-provider:hover:not(:disabled) {
+  border-color: var(--v8-link);
+}
+
+.rit-auth-v8-provider:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.rit-auth-v8-provider-sub {
+  color: var(--v8-muted);
+  font-weight: 500;
+}
+
+.rit-auth-v8-note {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--v8-note-bg);
+  border: 1px solid var(--v8-note-border);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--v8-muted);
+}
+
+.rit-auth-v8-note svg {
+  color: var(--v8-link);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.rit-auth-v8-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--v8-muted);
+}
+
+.rit-auth-v8-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding-top: 6px;
+  border-top: 1px solid var(--v8-divider);
+}
+
+.rit-otp-v8-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--v8-note-bg);
+  border: 1px solid var(--v8-note-border);
+  color: var(--v8-ink);
+  font-weight: 600;
+}
+
+.rit-otp-v8-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 9px;
+  margin: 4px 0 12px;
+}
+
+.rit-otp-v8-box {
+  width: 100%;
+  height: 52px;
+  border-radius: 12px;
+  border: 1.5px solid var(--v8-field-border);
+  background: var(--v8-field-bg);
+  color: var(--v8-ink);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+.rit-otp-v8-box:focus {
+  outline: none;
+  border-color: var(--v8-link);
+  box-shadow: 0 0 0 3px rgba(208, 255, 0, 0.18);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v8-link) 18%, transparent);
+}
+
+.rit-otp-v8-box.filled {
+  border-color: var(--v8-link);
+  border-color: color-mix(in srgb, var(--v8-link) 55%, var(--v8-field-border));
+}
+
+.rit-otp-v8-resend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--v8-muted);
+}
+
+@media (max-width: 440px) {
+  .rit-auth-v8-stage {
+    padding: 0;
+    min-height: 100dvh;
+    align-items: stretch;
+  }
+  .rit-auth-v8-card {
+    max-width: none;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+    min-height: 100dvh;
+    padding: 24px 20px 26px;
+  }
+  .rit-auth-v8-intro h1 {
+    font-size: 28px;
+  }
+  .rit-otp-v8-grid {
+    gap: 7px;
+  }
+  .rit-otp-v8-box {
+    height: 48px;
+    font-size: 20px;
+  }
 }
 
 

@@ -35,6 +35,8 @@ import {
   toast,
   fmtDateBR,
   getStudentAppUrl,
+  getStudentInviteUrl,
+  buildWhatsAppUrl,
   formatStudentPlanWhatsApp,
   applyPortalAccent,
   inkOn,
@@ -47,6 +49,7 @@ import {
   fetchGymAudit,
   exportGymLgpd
 } from '../lib/api.js';
+import { isFullSurfaceEnabled } from '../lib/mvp-flags.js';
 
 const WEEKDAY_MAP = [
   { d: 1, short: 'Seg', full: 'Segunda' },
@@ -86,6 +89,12 @@ const ROLE_LABELS = {
   trainer: 'Professor'
 };
 
+const formatTrainerLabel = raw => {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  return /^(prof\.?|profa\.?|professor|professora)\b/i.test(clean) ? clean : `Prof. ${clean}`;
+};
+
 export default function GymPanel({
   activeTab = 'dashboard',
   onChangeTab,
@@ -94,8 +103,10 @@ export default function GymPanel({
   onTenantUpdated,
   onStatsLoaded,
   demoAllowed = false,
-  billingLocked = false
+  billingLocked = false,
+  platform = null
 }) {
+  const fullSurface = isFullSurfaceEnabled();
   const isManager = Boolean(
     user?.saasRole === 'superadmin' ||
     user?.saasRole === 'gym_owner' ||
@@ -157,6 +168,10 @@ export default function GymPanel({
     notes: ''
   });
   const [enrolling, setEnrolling] = useState(false);
+  const [enrolledSuccessModal, setEnrolledSuccessModal] = useState(null);
+  const [enrolledPwVisible, setEnrolledPwVisible] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const [inviteSharedTick, setInviteSharedTick] = useState(0);
 
   // Modal: Editar Aluno Cadastrado
   const [editingStudent, setEditingStudent] = useState(null);
@@ -243,6 +258,11 @@ export default function GymPanel({
   const [simulatingPix, setSimulatingPix] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [showAllPlans, setShowAllPlans] = useState(false);
+  const [paymentMethodChoice, setPaymentMethodChoice] = useState('mp_subscription');
+  const [creatingSubscription, setCreatingSubscription] = useState(false);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelingSubscription, setCancelingSubscription] = useState(false);
   const [importingDefaults, setImportingDefaults] = useState(false);
   const [settingStudentPw, setSettingStudentPw] = useState(false);
   const [generatingResetCode, setGeneratingResetCode] = useState(false);
@@ -256,6 +276,8 @@ export default function GymPanel({
   const inFlightActionRef = useRef(new Set());
   const checkoutIdemRef = useRef(null);
   const simulateIdemRef = useRef(null);
+  const subscribeIdemRef = useRef(null);
+  const cancelIdemRef = useRef(null);
   const enrollIdemRef = useRef(null);
 
   const runSingleFlight = async (key, setBusy, fn) => {
@@ -562,16 +584,44 @@ export default function GymPanel({
     return templates.filter(t => (t.category || 'Geral') === tplCategory);
   }, [templates, tplCategory]);
 
+  const markInviteShared = useCallback(() => {
+    const tId = overview?.tenant?.id || tenantSlug || 'default';
+    try {
+      localStorage.setItem(`rit_checklist_invite_sent_${tId}`, '1');
+    } catch { /* ignore */ }
+    setInviteSharedTick(n => n + 1);
+  }, [overview?.tenant?.id, tenantSlug]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onOpenSupport = () => setSupportModalOpen(true);
+    window.addEventListener('rit:open-support', onOpenSupport);
+    return () => window.removeEventListener('rit:open-support', onOpenSupport);
+  }, []);
+
   // Matricular Aluno
   const handleEnrollStudent = async e => {
     e?.preventDefault();
-    if (!enrollForm.name.trim()) {
+    const cleanName = enrollForm.name.trim();
+    const cleanEmail = enrollForm.email.trim().toLowerCase();
+    const cleanPhone = enrollForm.phone.trim();
+    if (!cleanName) {
       toast('Informe o nome completo do aluno');
+      return;
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      toast('Informe um e-mail válido para login e recuperação de senha.');
+      return;
+    }
+    if ([...(enrollForm.password || '')].length < 10) {
+      toast('A senha inicial deve ter pelo menos 10 caracteres.');
       return;
     }
     const payload = {
       ...enrollForm,
-      name: enrollForm.name.trim()
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone
     };
     const idemKey = getOrRotateIntentKey(enrollIdemRef, payload);
     await runSingleFlight('enroll-student', setEnrolling, async () => {
@@ -580,13 +630,26 @@ export default function GymPanel({
         enrollIdemRef.current = null;
         const waStatusRes = res?.whatsapp?.status;
         if (waStatusRes === 'sent') {
+          markInviteShared();
           toast(`Aluno ${payload.name} matriculado! Convite enviado no WhatsApp.`);
-        } else if (waStatusRes === 'queued' || waStatusRes === 'failed') {
-          toast(`Aluno ${payload.name} matriculado! Convite ${res?.invite?.code || ''} gerado (WhatsApp na fila de envio).`);
         } else {
           toast(`Aluno ${payload.name} matriculado com sucesso!`);
         }
+        const tId = overview?.tenant?.id || tenantSlug || 'default';
+        const inviteCode = res?.invite?.code || '';
+        const inviteUrl = getStudentInviteUrl(tId, inviteCode);
         setEnrollOpen(false);
+        setEnrolledPwVisible(false);
+        setEnrolledSuccessModal({
+          studentName: payload.name,
+          email: cleanEmail,
+          phone: cleanPhone,
+          password: res?.initialPassword || payload.password,
+          inviteCode,
+          inviteUrl,
+          whatsappStatus: waStatusRes || 'skipped',
+          whatsappError: res?.whatsapp?.error || res?.whatsapp?.reason || ''
+        });
         await loadAllGymData(true);
       } catch (err) {
         toast(err.message || 'Erro ao matricular aluno');
@@ -676,7 +739,9 @@ export default function GymPanel({
 
     const trainerName = team.find(t => t.id === student?.assignedTrainerId)?.name;
     const gymName = tenant.name || (isPersonal ? 'sua consultoria' : 'sua academia');
-    const senderIdentity = trainerName ? `o Prof. ${trainerName} da ${gymName}` : `a equipe da ${gymName}`;
+    const profLbl = formatTrainerLabel(trainerName);
+    const profArt = /^profa\b/i.test(profLbl) ? 'a' : 'o';
+    const senderIdentity = profLbl ? `${profArt} ${profLbl} da ${gymName}` : `a equipe da ${gymName}`;
 
     let defaultMsg = customMsg;
     if (!defaultMsg) {
@@ -722,6 +787,7 @@ export default function GymPanel({
         }
       });
       toast(`Mensagem enviada com sucesso no WhatsApp de ${waSendModal.studentName.split(' ')[0]}! 🚀`);
+      if (waSendModal.type === 'invite') markInviteShared();
       setWaSendModal(null);
     } catch (err) {
       toast(err.message || 'Falha ao enviar mensagem pelo WhatsApp');
@@ -1438,16 +1504,107 @@ export default function GymPanel({
     }
   }, [activeTab, loadBillingData]);
 
-  const openPixCheckout = (planId = null) => {
+  const openPixCheckout = (planId = null, preferredMethod = 'pix_manual') => {
     const isPers = overview?.tenant?.accountType === 'personal' || String(overview?.tenant?.planId || '').startsWith('personal');
     const currentPId = overview?.tenant?.planId || (isPers ? 'personal-pro' : 'starter');
     setCheckoutPlanId(planId || currentPId);
-    setCheckoutCycle('annual');
+    setCheckoutCycle(preferredMethod === 'mp_subscription' ? 'monthly' : 'annual');
+    setPaymentMethodChoice(preferredMethod === 'mp_subscription' ? 'mp_subscription' : 'pix_manual');
     setShowAllPlans(false);
     checkoutIdemRef.current = null;
+    subscribeIdemRef.current = null;
     setActivePix(null);
     setCopiedCode(false);
     setPixModalOpen(true);
+  };
+
+  const handleCreateSubscription = async () => {
+    const targetTenantId = tenantSlug || overview?.tenant?.id;
+    const idemKey = getOrRotateIntentKey(subscribeIdemRef, {
+      tenantId: targetTenantId,
+      planId: checkoutPlanId,
+      cycle: checkoutCycle
+    });
+    await runSingleFlight('create-subscription', setCreatingSubscription, async () => {
+      try {
+        const res = await portalApi('/api/saas/billing/subscribe', {
+          method: 'POST',
+          tenantId: targetTenantId,
+          idempotencyKey: idemKey,
+          body: {
+            planId: checkoutPlanId,
+            cycle: checkoutCycle
+          }
+        });
+        if (res?.ok && res.initPoint) {
+          subscribeIdemRef.current = null;
+          if (!res.mock && typeof window !== 'undefined') {
+            window.open(res.initPoint, '_blank', 'noopener,noreferrer');
+          }
+          toast(
+            res.mock
+              ? 'Assinatura recorrente criada em modo de homologação!'
+              : 'Checkout recorrente do Mercado Pago aberto! Conclua a autorização no cartão.'
+          );
+          setPixModalOpen(false);
+          loadBillingData();
+        }
+      } catch (err) {
+        toast(err.message || 'Erro ao iniciar assinatura recorrente');
+      }
+    });
+  };
+
+  const handleCancelSubscription = async e => {
+    e?.preventDefault();
+    const targetTenantId = tenantSlug || overview?.tenant?.id;
+    const idemKey = getOrRotateIntentKey(cancelIdemRef, {
+      tenantId: targetTenantId,
+      reason: cancelReason.trim()
+    });
+    await runSingleFlight('cancel-subscription', setCancelingSubscription, async () => {
+      try {
+        const res = await portalApi('/api/saas/billing/cancel', {
+          method: 'POST',
+          tenantId: targetTenantId,
+          idempotencyKey: idemKey,
+          body: {
+            reason: cancelReason.trim()
+          }
+        });
+        if (res?.ok) {
+          cancelIdemRef.current = null;
+          setCancelModalOpen(false);
+          setCancelReason('');
+          if (res.tenant) {
+            callbacksRef.current.onTenantUpdated?.(res.tenant);
+          }
+          toast('Renovação cancelada. Seu acesso segue garantido até o fim do ciclo atual.');
+          loadBillingData();
+          loadAllGymData(true);
+        }
+      } catch (err) {
+        toast(err.message || 'Não foi possível cancelar a renovação');
+      }
+    });
+  };
+
+  const handleDownloadLgpdBackup = async () => {
+    try {
+      const data = await portalApi('/api/gym/export', tenantSlug ? { tenantId: tenantSlug } : {});
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `rit-lgpd-${tenantSlug || overview?.tenant?.id || 'unidade'}-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('Exportação LGPD concluída!');
+    } catch (err) {
+      toast(err.message || 'Falha ao exportar dados');
+    }
   };
 
   const handleGeneratePix = async () => {
@@ -1653,6 +1810,14 @@ export default function GymPanel({
             </div>
             <div className="b2b-head-actions">
               <Button
+                variant="ghost"
+                icon="info"
+                onClick={() => setSupportModalOpen(true)}
+                style={{ fontSize: 14 }}
+              >
+                Ajuda / Suporte
+              </Button>
+              <Button
                 variant="secondary"
                 icon="userPlus"
                 data-tour="gym-enroll-btn"
@@ -1672,6 +1837,126 @@ export default function GymPanel({
               </Button>
             </div>
           </div>
+
+          {(() => {
+            const tId = tenant.id || tenantSlug || 'default';
+            let localInviteShared = false;
+            try {
+              localInviteShared = Boolean(inviteSharedTick >= 0 && localStorage.getItem(`rit_checklist_invite_sent_${tId}`) === '1');
+            } catch { /* ignore */ }
+            const step1Done = students.length > 0;
+            const step2Done = students.some(s => Number(s.routineCount || 0) > 0);
+            const step3Done = localInviteShared || students.some(s => !s.onboardingPending || Boolean(s.welcomeWhatsapp?.sent));
+            const doneCount = [step1Done, step2Done, step3Done].filter(Boolean).length;
+            if (doneCount === 3 || loading) return null;
+            return (
+              <div
+                className="card"
+                style={{
+                  marginBottom: 16,
+                  padding: '16px 18px',
+                  borderColor: 'color-mix(in srgb, var(--acc) 40%, var(--sep))'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--label)' }}>
+                      Primeiros passos no Rit ({doneCount}/3 concluídos)
+                    </div>
+                    <div className="muted" style={{ fontSize: 14 }}>
+                      Ative seu primeiro aluno em menos de 5 minutos seguindo esta sequência:
+                    </div>
+                  </div>
+                  <StatusPill tone="acc">{doneCount} de 3</StatusPill>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+                  {[
+                    {
+                      num: '1',
+                      done: step1Done,
+                      title: 'Cadastrar 1º aluno',
+                      actionLabel: 'Cadastrar agora',
+                      onAction: openEnrollModal
+                    },
+                    {
+                      num: '2',
+                      done: step2Done,
+                      title: 'Prescrever 1ª ficha',
+                      actionLabel: 'Montar ficha',
+                      onAction: () => {
+                        const firstWithout = students.find(s => Number(s.routineCount || 0) === 0);
+                        if (firstWithout) openPrescribeForStudent(firstWithout);
+                        else {
+                          setQuickPrescribeQuery('');
+                          setQuickPrescribeOpen(true);
+                        }
+                      }
+                    },
+                    {
+                      num: '3',
+                      done: step3Done,
+                      title: 'Enviar link de acesso ao aluno',
+                      actionLabel: 'Copiar / Enviar link',
+                      onAction: () => {
+                        const targetStudent = students.find(s => s.inviteCode) || students[0];
+                        if (targetStudent?.inviteCode) {
+                          const url = getStudentInviteUrl(tId, targetStudent.inviteCode);
+                          navigator.clipboard?.writeText(url);
+                          markInviteShared();
+                          toast('Link de convite copiado! Agora cole no WhatsApp do aluno.');
+                        } else {
+                          onChangeTab?.('onboarding');
+                        }
+                      }
+                    }
+                  ].map(step => (
+                    <div
+                      key={step.num}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 'var(--r-md)',
+                        background: 'var(--bg-el)',
+                        border: 'var(--hair) solid var(--sep)',
+                        opacity: step.done ? 0.72 : 1
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <span
+                          style={{
+                            width: 26,
+                            height: 26,
+                            borderRadius: '50%',
+                            background: step.done ? 'var(--acc)' : 'var(--surface-2)',
+                            color: step.done ? '#000' : 'var(--label)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontWeight: 800,
+                            fontSize: 14,
+                            flexShrink: 0
+                          }}
+                        >
+                          {step.done ? <Icon name="check" size={14} /> : step.num}
+                        </span>
+                        <span style={{ fontSize: 14, fontWeight: 600, textDecoration: step.done ? 'line-through' : 'none' }}>
+                          {step.title}
+                        </span>
+                      </div>
+                      {!step.done && (
+                        <Button variant="tinted" size="sm" onClick={step.onAction} style={{ fontSize: 14, flexShrink: 0 }}>
+                          {step.actionLabel}
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Busca Instantânea + Filtro Rápido por Status da Ficha */}
           <div className="card" style={{ padding: '16px 18px' }}>
@@ -1986,7 +2271,7 @@ export default function GymPanel({
                                   <div style={{ fontWeight: 700, fontSize: 15 }}>{s.name}</div>
                                   <div className="muted" style={{ fontSize: 14 }}>
                                     {s.goal || 'Condicionamento Geral'}
-                                    {s.assignedTrainerName ? ` · Prof. ${s.assignedTrainerName}` : ''}
+                                    {s.assignedTrainerName ? ` · ${formatTrainerLabel(s.assignedTrainerName)}` : ''}
                                   </div>
                                 </button>
                               </td>
@@ -2301,7 +2586,7 @@ export default function GymPanel({
             )}
           </div>
 
-          {copilotData.pendingVideoStudents?.length > 0 && (
+          {fullSurface && copilotData.pendingVideoStudents?.length > 0 && (
             <div className="b2b-card" style={{ marginTop: 18 }}>
               <CardHead
                 icon="video"
@@ -2470,7 +2755,7 @@ export default function GymPanel({
                               <span style={{ display: 'block', fontWeight: 700, fontSize: 15 }}>{s.name}</span>
                               <span className="muted" style={{ display: 'block', fontSize: 14 }}>
                                 {s.goal || 'Condicionamento Geral'}
-                                {s.assignedTrainerName ? ` · ${/^prof/i.test(s.assignedTrainerName) ? s.assignedTrainerName : `Prof. ${s.assignedTrainerName}`}` : ''}
+                                {s.assignedTrainerName ? ` · ${formatTrainerLabel(s.assignedTrainerName)}` : ''}
                                 {s.phone ? ` · ${s.phone}` : s.email ? ` · ${s.email}` : ''}
                               </span>
                             </span>
@@ -2801,7 +3086,12 @@ export default function GymPanel({
               />
 
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '14px 0 20px', gap: 14 }}>
-                <QrCodeBox value={studentAppUrl} size={188} />
+                <QrCodeBox
+                  value={studentAppUrl}
+                  size={188}
+                  gymName={tenant?.branding?.gymName || tenant?.name || 'Sua Academia'}
+                  accentColor={tenant?.branding?.primaryColor || '#D0FF00'}
+                />
                 <code className="b2b-url-code">
                   {studentAppUrl}
                 </code>
@@ -2893,7 +3183,9 @@ export default function GymPanel({
                         </div>
                         {inv.note && <div className="muted small" style={{ marginTop: 2, overflowWrap: 'anywhere' }}>{inv.note}</div>}
                       </div>
-                      {!inv.usedBy && (
+                      {!inv.usedBy && (() => {
+                        const inviteUrl = getStudentInviteUrl(tenant.id, inv.code);
+                        return (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', maxWidth: '100%' }}>
                           <Button
                             variant="ghost"
@@ -2904,7 +3196,7 @@ export default function GymPanel({
                             aria-label={`Enviar convite ${inv.code} no WhatsApp`}
                             onClick={() => {
                               const gymName = tenant.name || (isPersonal ? 'sua consultoria' : 'nossa academia');
-                              const defaultMsg = `Olá! 🎉 Seja muito bem-vindo(a) à *${gymName}*!\n\nSeu treino personalizado já está disponível no nosso aplicativo oficial *Rit*.\n\nSeu código exclusivo de acesso: *${inv.code}*\n\nAcesse o app pelo link:\n${studentAppUrl}\n\nQualquer dúvida, conte com seu professor e com nossa equipe!`;
+                              const defaultMsg = `Olá! Seja bem-vindo(a) à *${gymName}*!\n\nSeu treino personalizado já está disponível no nosso aplicativo *Rit*.\n\nCódigo de convite: *${inv.code}*\n\nAtive sua conta pelo link direto:\n${inviteUrl}\n\nQualquer dúvida, conte com seu professor!`;
                               setWaSendModal({
                                 studentId: null,
                                 studentName: inv.note ? `Convidado (${inv.note})` : 'Novo Aluno',
@@ -2918,13 +3210,16 @@ export default function GymPanel({
                             variant="ghost"
                             size="sm"
                             icon="copy"
-                            title="Copiar código"
-                            aria-label={`Copiar código ${inv.code}`}
+                            title="Copiar link completo de convite"
+                            aria-label={`Copiar link de convite ${inv.code}`}
                             onClick={() => {
-                              navigator.clipboard?.writeText(inv.code);
-                              toast(`Código ${inv.code} copiado!`);
+                              navigator.clipboard?.writeText(inviteUrl);
+                              markInviteShared();
+                              toast(`Link de convite ${inv.code} copiado!`);
                             }}
-                          />
+                          >
+                            Copiar Link
+                          </Button>
                           <Button
                             variant="ghost"
                             size="sm"
@@ -2935,7 +3230,8 @@ export default function GymPanel({
                             onClick={() => handleRevokeInvite(inv.code)}
                           />
                         </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   ))}
                 </div>
@@ -2946,17 +3242,33 @@ export default function GymPanel({
       )}
 
       {/* =================================================================
-          ABA 5.1: MINHA ASSINATURA & COBRANÇA PIX (MERCADO PAGO)
+          ABA 5.1: MINHA ASSINATURA & COBRANÇA (MERCADO PAGO: RECORRENTE & PIX)
          ================================================================= */}
-      {activeTab === 'billing' && (
+      {activeTab === 'billing' && (() => {
+        const effBillingMethod = billingData?.billingMethod || tenant.billingMethod || (tenant.mpPreapprovalId ? 'mp_subscription' : 'pix_manual');
+        const isCanceled = Boolean(billingData?.cancelAtPeriodEnd ?? tenant.cancelAtPeriodEnd);
+        const accessStage = billingData?.accessStage || tenant.accessStage || 'active';
+        const daysOverdue = Number(billingData?.daysOverdue ?? tenant.daysOverdue ?? 0);
+        const nextDateText = tenant.nextBillingAt ? fmtDateBR(tenant.nextBillingAt) : 'fim do ciclo';
+        const billingStatusCopy = isCanceled
+          ? `Renovação cancelada · Acesso garantido até ${nextDateText}`
+          : effBillingMethod === 'mp_subscription' && tenant.status === 'active'
+            ? 'Assinatura automática ativa (Mercado Pago)'
+            : tenant.status === 'active'
+              ? `Plano ativo via PIX · Renovação manual até ${nextDateText}`
+              : tenant.status === 'trial'
+                ? 'Período de degustação gratuito (14 dias)'
+                : 'Aguardando regularização';
+
+        return (
         <div>
           <div className="b2b-page-head" data-tour="gym-billing-head">
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <h1>Minha Assinatura</h1>
-                <StatusPill tone={tenant.status === 'active' ? 'ok' : (tenant.status === 'trial' ? 'accent' : 'bad')}>
+                <StatusPill tone={tenant.status === 'active' ? (accessStage === 'active' ? 'ok' : 'accent') : (tenant.status === 'trial' ? 'accent' : 'bad')}>
                   {tenant.status === 'active'
-                    ? 'Assinatura Ativa'
+                    ? (isCanceled ? 'Renovação Cancelada' : (accessStage === 'grace_period' ? 'Em Carência' : (accessStage === 'soft_locked' ? 'Somente Leitura' : 'Assinatura Ativa')))
                     : (tenant.status === 'trial'
                         ? 'Período de Degustação'
                         : (tenant.status === 'past_due' ? 'Fatura Pendente' : 'Suspensa'))}
@@ -2964,18 +3276,61 @@ export default function GymPanel({
               </div>
               <p>
                 {isPersonal
-                  ? 'Acompanhe seu plano de consultoria, limites de alunos, renovação da assinatura e faturas pagas via PIX.'
-                  : 'Acompanhe o plano da sua unidade, limites contratados, renovação da assinatura e faturas pagas via PIX.'}
+                  ? 'Gerencie seu plano de consultoria, escolha entre assinatura recorrente no cartão ou PIX avulso e consulte suas faturas.'
+                  : 'Gerencie o plano da sua unidade, escolha entre assinatura recorrente no cartão ou PIX avulso e consulte suas faturas.'}
               </p>
             </div>
-            <div className="b2b-head-actions">
-              <Button variant="primary" icon="creditCard" onClick={() => openPixCheckout()}>
-                Renovar ou Mudar de Plano (PIX)
+            <div className="b2b-head-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button variant="primary" icon="creditCard" onClick={() => openPixCheckout(null, 'mp_subscription')}>
+                Assinatura Recorrente (Cartão)
               </Button>
+              <Button variant="ghost" icon="qr" onClick={() => openPixCheckout(null, 'pix_manual')}>
+                Pagamento Avulso (PIX)
+              </Button>
+              {tenant.status === 'active' && !isCanceled && (
+                <Button variant="ghost" onClick={() => setCancelModalOpen(true)}>
+                  Cancelar renovação
+                </Button>
+              )}
             </div>
           </div>
 
-          {/* Alerta quando o painel está restrito ao pagamento (trial expirado ou fatura vencida) */}
+          {/* Banner amarelo de carência (D+1..D+5) ou modo somente leitura (D+6..D+15) */}
+          {(accessStage === 'grace_period' || accessStage === 'soft_locked') && (
+            <div style={{
+              marginBottom: 20,
+              padding: '14px 16px',
+              borderRadius: 12,
+              background: 'rgba(234, 179, 8, 0.12)',
+              border: '1px solid rgba(234, 179, 8, 0.45)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap'
+            }}>
+              <div style={{ fontSize: 14, lineHeight: 1.5, color: 'var(--label)' }}>
+                <strong>
+                  {accessStage === 'grace_period'
+                    ? `Período de carência (${daysOverdue}/5 dias após vencimento).`
+                    : `Modo somente leitura ativo (${daysOverdue} dias após vencimento).`}
+                </strong>{' '}
+                {accessStage === 'grace_period'
+                  ? 'Alunos e professores continuam operando normalmente. Regularize via Cartão Recorrente ou PIX para evitar restrição de edição a partir do D+6.'
+                  : 'Seus alunos seguem visualizando fichas de treino, mas novas edições, cadastros e uploads estão temporariamente pausados até o pagamento.'}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button variant="primary" size="sm" icon="creditCard" onClick={() => openPixCheckout(null, 'mp_subscription')}>
+                  Regularizar Agora
+                </Button>
+                <Button variant="ghost" size="sm" onClick={handleDownloadLgpdBackup}>
+                  Exportar Dados (LGPD)
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Alerta quando o painel está restrito ao pagamento (trial expirado ou fatura vencida D+16+) */}
           {(billingLocked || billingData?.accessBlocked) && (
             <div style={{
               marginBottom: 20,
@@ -2995,11 +3350,16 @@ export default function GymPanel({
                     ? 'Período de degustação encerrado.'
                     : 'Assinatura com pagamento pendente.'}
                 </strong>{' '}
-                O acesso de alunos, professores e cadastros fica bloqueado até a confirmação do PIX abaixo.
+                O acesso de alunos, professores e cadastros fica bloqueado até a confirmação do pagamento via Cartão Recorrente ou PIX. Você ainda pode exportar seus dados LGPD a qualquer momento.
               </div>
-              <Button variant="primary" size="sm" icon="creditCard" onClick={() => openPixCheckout()}>
-                Pagar via PIX agora
-              </Button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button variant="primary" size="sm" icon="creditCard" onClick={() => openPixCheckout(null, 'pix_manual')}>
+                  Pagar via PIX agora
+                </Button>
+                <Button variant="ghost" size="sm" onClick={handleDownloadLgpdBackup}>
+                  Exportar Dados (LGPD)
+                </Button>
+              </div>
             </div>
           )}
 
@@ -3015,9 +3375,9 @@ export default function GymPanel({
             <KpiTile
               label="Próximo Vencimento"
               value={tenant.nextBillingAt ? fmtDateBR(tenant.nextBillingAt) : 'Sem data definida'}
-              sub={tenant.status === 'active' ? 'Renovação automática via PIX' : 'Aguardando regularização'}
+              sub={billingStatusCopy}
               icon="calendar"
-              tint={tenant.status === 'active' ? 'var(--green)' : 'var(--red)'}
+              tint={tenant.status === 'active' && !isCanceled ? 'var(--green)' : 'var(--red)'}
             />
             <KpiTile
               label="Limite de Alunos"
@@ -3128,15 +3488,26 @@ export default function GymPanel({
                       </ul>
                     </div>
 
-                    <Button
-                      variant={isCurrent ? 'ghost' : (isTargetForType ? 'primary' : 'ghost')}
-                      size="sm"
-                      icon="creditCard"
-                      onClick={() => openPixCheckout(p.id)}
-                      style={{ width: '100%', marginTop: 8 }}
-                    >
-                      {isCurrent ? 'Renovar com PIX' : 'Escolher este Plano (PIX)'}
-                    </Button>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                        <Button
+                          variant={isCurrent ? 'ghost' : (isTargetForType ? 'primary' : 'ghost')}
+                          size="sm"
+                          icon="creditCard"
+                          onClick={() => openPixCheckout(p.id, 'mp_subscription')}
+                          style={{ width: '100%' }}
+                        >
+                          {isCurrent ? 'Assinar Recorrente (Cartão)' : 'Escolher + Cartão Recorrente'}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon="qr"
+                          onClick={() => openPixCheckout(p.id, 'pix_manual')}
+                          style={{ width: '100%' }}
+                        >
+                          {isCurrent ? 'Renovar Avulso via PIX' : 'Pagar Avulso via PIX'}
+                        </Button>
+                      </div>
                   </div>
                 );
               })}
@@ -3231,7 +3602,8 @@ export default function GymPanel({
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* =================================================================
           ABA 6: CONFIGURAÇÕES DA UNIDADE & IDENTIDADE DO APLICATIVO
@@ -3358,19 +3730,21 @@ export default function GymPanel({
                   />
                 </div>
 
-                <SelectField
-                  label="Campanha & Tema Sazonal no App dos Alunos"
-                  value={brandForm.seasonalTheme || 'auto'}
-                  onChange={v => setBrandForm(p => ({ ...p, seasonalTheme: v }))}
-                  hint="Adiciona detalhes temáticos sutis no app sem alterar a cor principal da sua marca"
-                  options={[
-                    { value: 'auto', label: 'Automático pelo Calendário (Verão em Jan/Fev, Halloween em Out, Natal em Dez)' },
-                    { value: 'verao', label: '☀️ Projeto Verão (Ativar campanha de Verão & Hidratação agora)' },
-                    { value: 'halloween', label: '🎃 Halloween Fitness (Ativar campanha de Outubro agora)' },
-                    { value: 'christmas', label: '🎄 Especial de Fim de Ano (Ativar campanha de Natal & Desafios agora)' },
-                    { value: 'off', label: 'Desativado (Manter somente o tema clássico o ano inteiro)' }
-                  ]}
-                />
+                {fullSurface && (
+                  <SelectField
+                    label="Campanha & Tema Sazonal no App dos Alunos"
+                    value={brandForm.seasonalTheme || 'auto'}
+                    onChange={v => setBrandForm(p => ({ ...p, seasonalTheme: v }))}
+                    hint="Adiciona detalhes temáticos sutis no app sem alterar a cor principal da sua marca"
+                    options={[
+                      { value: 'auto', label: 'Automático pelo Calendário (Verão em Jan/Fev, Halloween em Out, Natal em Dez)' },
+                      { value: 'verao', label: '☀️ Projeto Verão (Ativar campanha de Verão & Hidratação agora)' },
+                      { value: 'halloween', label: '🎃 Halloween Fitness (Ativar campanha de Outubro agora)' },
+                      { value: 'christmas', label: '🎄 Especial de Fim de Ano (Ativar campanha de Natal & Desafios agora)' },
+                      { value: 'off', label: 'Desativado (Manter somente o tema clássico o ano inteiro)' }
+                    ]}
+                  />
+                )}
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="b2b-field-lbl">Logotipo da Academia / Foto do Personal (Opcional)</div>
@@ -3731,7 +4105,7 @@ export default function GymPanel({
                       <Icon name="flame" size={18} style={{ color: accentHex, flexShrink: 0 }} />
                     </div>
 
-                    {brandForm.seasonalTheme && brandForm.seasonalTheme !== 'off' && (
+                    {fullSurface && brandForm.seasonalTheme && brandForm.seasonalTheme !== 'off' && (
                       <div
                         style={{
                           display: 'inline-flex',
@@ -3773,7 +4147,7 @@ export default function GymPanel({
                         Treino A — Superiores
                       </div>
                       <div style={{ fontSize: 14, color: 'rgba(235,235,245,0.72)', marginBottom: 12 }}>
-                        Prescrito por <b>{team?.[0]?.name ? `Prof. ${team[0].name}` : isPersonal ? (brandForm.gymName || 'Seu Personal') : 'Professor da Unidade'}</b>
+                        Prescrito por <b>{team?.[0]?.name ? formatTrainerLabel(team[0].name) : isPersonal ? (brandForm.gymName || 'Seu Personal') : 'Professor da Unidade'}</b>
                       </div>
                       <div style={{ fontSize: 14, color: 'rgba(235,235,245,0.82)', display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -3906,17 +4280,37 @@ export default function GymPanel({
               label="E-mail de Login no App"
               type="email"
               placeholder="aluno@email.com"
+              hint="Permite que o aluno faça login e recupere a senha por e-mail."
               value={enrollForm.email}
               onChange={v => setEnrollForm(p => ({ ...p, email: v }))}
             />
-            <TextField
-              label="Senha Inicial do App"
-              type="password"
-              placeholder="Mínimo de 10 caracteres"
-              required
-              value={enrollForm.password}
-              onChange={v => setEnrollForm(p => ({ ...p, password: v }))}
-            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <TextField
+                label="Senha Inicial do App"
+                type="password"
+                placeholder="Mínimo de 10 caracteres"
+                hint="O aluno também pode ativar a conta direto pelo link de convite."
+                required
+                value={enrollForm.password}
+                onChange={v => setEnrollForm(p => ({ ...p, password: v }))}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  icon="copy"
+                  onClick={() => {
+                    if (!enrollForm.password) return;
+                    navigator.clipboard?.writeText(enrollForm.password);
+                    toast('Senha inicial copiada!');
+                  }}
+                  style={{ fontSize: 14 }}
+                >
+                  Copiar senha inicial
+                </Button>
+              </div>
+            </div>
             <SelectField
               label="Objetivo Principal"
               value={enrollForm.goal}
@@ -3959,6 +4353,175 @@ export default function GymPanel({
             placeholder="Ex: Condromalácia patelar leve; evitar agachamento profundo livre nas primeiras 4 semanas."
           />
         </form>
+      </Modal>
+
+      {/* Modal: Aluno Matriculado! (Link de Convite + 1-clique WhatsApp wa.me) */}
+      <Modal
+        open={Boolean(enrolledSuccessModal)}
+        onClose={() => setEnrolledSuccessModal(null)}
+        size="md"
+        title="Aluno Matriculado!"
+        subtitle={enrolledSuccessModal ? `Acesso criado para ${enrolledSuccessModal.studentName}` : ''}
+        footer={
+          <Button variant="ghost" onClick={() => setEnrolledSuccessModal(null)}>
+            Fechar
+          </Button>
+        }
+      >
+        {enrolledSuccessModal && (() => {
+          const gymName = tenant.name || (isPersonal ? 'sua consultoria' : 'nossa academia');
+          const firstName = String(enrolledSuccessModal.studentName || 'Aluno').trim().split(' ')[0];
+          const waMsg = [
+            `Olá, ${firstName}! Seu acesso ao aplicativo da *${gymName}* no *Rit* está pronto.`,
+            '',
+            `Ative sua conta pelo link abaixo:`,
+            enrolledSuccessModal.inviteUrl,
+            enrolledSuccessModal.inviteCode ? `Código de convite: *${enrolledSuccessModal.inviteCode}*` : '',
+            enrolledSuccessModal.email ? `E-mail de acesso: ${enrolledSuccessModal.email}` : '',
+            enrolledSuccessModal.password ? `Senha inicial: ${enrolledSuccessModal.password}` : ''
+          ].filter(Boolean).join('\n');
+          const waUrl = enrolledSuccessModal.phone
+            ? buildWhatsAppUrl(enrolledSuccessModal.phone, waMsg)
+            : `https://wa.me/?text=${encodeURIComponent(waMsg)}`;
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="b2b-subcard" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 14, color: 'var(--label-2)' }}>
+                  {enrolledSuccessModal.whatsappStatus === 'sent'
+                    ? 'O convite automático já foi disparado pelo WhatsApp integrado. Você também pode copiar ou reenviar abaixo:'
+                    : 'Envie o link de ativação para o aluno entrar no app em 1 clique pelo WhatsApp:'}
+                </div>
+                {enrolledSuccessModal.inviteCode && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 14, color: 'var(--label-2)' }}>Código de convite:</span>
+                    <code style={{ fontSize: 15, fontWeight: 800, color: 'var(--acc-ink)' }}>{enrolledSuccessModal.inviteCode}</code>
+                  </div>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 14, color: 'var(--label-2)' }}>Senha inicial:</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <code style={{ fontSize: 14, fontWeight: 700 }}>
+                      {enrolledPwVisible ? enrolledSuccessModal.password : '••••••••••••'}
+                    </code>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEnrolledPwVisible(v => !v)}
+                      style={{ fontSize: 14 }}
+                    >
+                      {enrolledPwVisible ? 'Ocultar' : 'Mostrar'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon="copy"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(enrolledSuccessModal.password || '');
+                        toast('Senha inicial copiada!');
+                      }}
+                      style={{ fontSize: 14 }}
+                    >
+                      Copiar
+                    </Button>
+                  </div>
+                </div>
+                <div style={{ marginTop: 4 }}>
+                  <code className="b2b-url-code" style={{ display: 'block', wordBreak: 'break-all', fontSize: 14 }}>
+                    {enrolledSuccessModal.inviteUrl}
+                  </code>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <Button
+                  variant="tinted"
+                  icon="copy"
+                  block
+                  onClick={() => {
+                    navigator.clipboard?.writeText(enrolledSuccessModal.inviteUrl);
+                    markInviteShared();
+                    toast('Link de convite copiado!');
+                  }}
+                >
+                  Copiar Link de Convite
+                </Button>
+                <a
+                  href={waUrl || `https://wa.me/?text=${encodeURIComponent(waMsg)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn primary btn-block"
+                  onClick={() => markInviteShared()}
+                  style={{ textDecoration: 'none', justifyContent: 'center' }}
+                >
+                  <Icon name="chat" size={17} />
+                  <span>Enviar pelo WhatsApp</span>
+                </a>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* Modal: Ajuda / Suporte */}
+      <Modal
+        open={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
+        size="md"
+        title="Ajuda & Suporte Rápido"
+        subtitle="Respostas rápidas de autoatendimento e atendimento direto no WhatsApp"
+        footer={
+          <Button variant="ghost" onClick={() => setSupportModalOpen(false)}>
+            Fechar
+          </Button>
+        }
+      >
+        {(() => {
+          const supportPhoneRaw = platform?.supportPhone || '5591985561302';
+          const supportText = `Olá! Preciso de ajuda no painel Rit.\nUnidade: ${tenant.name || tenantSlug || 'Minha unidade'}\nPlano: ${tenant.planName || tenant.planId || 'Trial'}`;
+          const supportWaUrl = buildWhatsAppUrl(supportPhoneRaw, supportText) || `https://wa.me/5591985561302?text=${encodeURIComponent(supportText)}`;
+          const faqs = [
+            {
+              q: '1. Como o aluno acessa o app pela primeira vez?',
+              a: 'Cadastre o aluno em "Novo Aluno" e envie o link de convite pelo WhatsApp. Ao abrir o link, o aluno ativa a conta com o código já preenchido.'
+            },
+            {
+              q: '2. Como prescrever ou atualizar uma ficha?',
+              a: 'Clique em "Nova Ficha" no painel ou abra o prontuário do aluno. Você pode usar modelos prontos ou montar pelo catálogo ilustrado.'
+            },
+            {
+              q: '3. Como funciona o QR Code de recepção?',
+              a: 'Na aba "QR Code & Convites", você encontra o QR Code exclusivo da unidade e os links individuais de convite para compartilhar.'
+            },
+            {
+              q: '4. Como personalizar o app com minha marca?',
+              a: 'Em "Configurações", defina o nome da unidade, cor principal, logotipo e WhatsApp de atendimento.'
+            }
+          ];
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {faqs.map(item => (
+                  <div key={item.q} className="b2b-subcard" style={{ padding: '12px 14px' }}>
+                    <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 4 }}>{item.q}</div>
+                    <div className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{item.a}</div>
+                  </div>
+                ))}
+              </div>
+              <a
+                href={supportWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn primary btn-block"
+                style={{ textDecoration: 'none', justifyContent: 'center' }}
+              >
+                <Icon name="chat" size={17} />
+                <span>Falar com o Suporte no WhatsApp</span>
+              </a>
+            </div>
+          );
+        })()}
       </Modal>
 
       {/* Modal: Aplicar Modelo Rápido para Aluno */}
@@ -4201,7 +4764,7 @@ export default function GymPanel({
                   { value: 'routines', label: `Fichas (${dossierData.state?.routines?.length || 0})` },
                   { value: 'assessment', label: `Avaliação (${dossierData.state?.assessments?.length || 0})` },
                   { value: 'periodization', label: 'Evolução & Ciclos' },
-                  { value: 'videos', label: `Vídeos (${dossierData.state?.formVideos?.length || 0})` },
+                  ...(fullSurface ? [{ value: 'videos', label: `Vídeos (${dossierData.state?.formVideos?.length || 0})` }] : []),
                   { value: 'history', label: `Treinos (${dossierData.state?.workouts?.length || 0})` },
                   { value: 'profile', label: 'Cadastro' }
                 ]}
@@ -4296,7 +4859,7 @@ export default function GymPanel({
               />
             )}
 
-            {dossierTab === 'videos' && (
+            {fullSurface && dossierTab === 'videos' && (
               <StudentVideoReviewPanel
                 student={dossierData.student}
                 state={dossierData.state}
@@ -5077,18 +5640,18 @@ export default function GymPanel({
         )}
       </Modal>
 
-      {/* Modal: Pagamento & Checkout PIX (Mercado Pago) */}
+      {/* Modal: Pagamento & Assinatura (Mercado Pago Recorrente ou PIX) */}
       <Modal
         open={pixModalOpen}
         onClose={() => {
-          if (!generatingPix) {
+          if (!generatingPix && !creatingSubscription) {
             setPixModalOpen(false);
             setActivePix(null);
           }
         }}
         size="md"
         title={activePix ? 'Pagar com PIX Oficial' : 'Contratar / Renovar Assinatura'}
-        subtitle={activePix ? 'Aponte a câmera do aplicativo do seu banco ou use o Copia e Cola' : 'Selecione seu plano e a forma de faturamento'}
+        subtitle={activePix ? 'Aponte a câmera do aplicativo do seu banco ou use o Copia e Cola' : 'Escolha a forma de pagamento, ciclo e plano'}
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', width: '100%', gap: 8 }}>
             <Button
@@ -5097,19 +5660,21 @@ export default function GymPanel({
                 setPixModalOpen(false);
                 setActivePix(null);
               }}
-              disabled={generatingPix || simulatingPix}
+              disabled={generatingPix || simulatingPix || creatingSubscription}
             >
               {activePix ? 'Fechar' : 'Cancelar'}
             </Button>
             {!activePix && (
               <Button
                 variant="primary"
-                icon="creditCard"
-                loading={generatingPix}
-                onClick={handleGeneratePix}
+                icon={paymentMethodChoice === 'mp_subscription' ? 'creditCard' : 'qr'}
+                loading={paymentMethodChoice === 'mp_subscription' ? creatingSubscription : generatingPix}
+                onClick={paymentMethodChoice === 'mp_subscription' ? handleCreateSubscription : handleGeneratePix}
                 disabled={!checkoutPlanId}
               >
-                {generatingPix ? 'Gerando PIX...' : 'Gerar Código PIX'}
+                {paymentMethodChoice === 'mp_subscription'
+                  ? (creatingSubscription ? 'Abrindo Mercado Pago...' : 'Continuar para Cartão (Mercado Pago)')
+                  : (generatingPix ? 'Gerando PIX...' : 'Gerar Código PIX')}
               </Button>
             )}
           </div>
@@ -5117,6 +5682,49 @@ export default function GymPanel({
       >
         {!activePix ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* Seletor de Forma de Pagamento */}
+            <div>
+              <span id="billing-method-lbl" className="b2b-field-lbl" style={{ marginBottom: 6, display: 'block' }}>
+                Forma de Pagamento
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby="billing-method-lbl"
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))', gap: 10 }}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={paymentMethodChoice === 'mp_subscription'}
+                  className={'b2b-plan-choice' + (paymentMethodChoice === 'mp_subscription' ? ' is-selected' : '')}
+                  onClick={() => setPaymentMethodChoice('mp_subscription')}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%' }}>
+                    <strong style={{ fontSize: 14, color: 'var(--label)' }}>1) Assinatura no Cartão</strong>
+                    <span className="b2b-type-badge" style={{ background: 'var(--acc)', color: 'var(--on-acc)', fontWeight: 800 }}>
+                      Recorrente
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 14, color: 'var(--label-2)', marginTop: 4 }}>
+                    Renovação automática via Mercado Pago. Cancele quando quiser.
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={paymentMethodChoice === 'pix_manual'}
+                  className={'b2b-plan-choice' + (paymentMethodChoice === 'pix_manual' ? ' is-selected' : '')}
+                  onClick={() => setPaymentMethodChoice('pix_manual')}
+                >
+                  <strong style={{ fontSize: 14, color: 'var(--label)' }}>2) Pagamento Avulso via PIX</strong>
+                  <div style={{ fontSize: 14, color: 'var(--label-2)', marginTop: 4 }}>
+                    Sem cobrança automática. Você renova manualmente ao fim do ciclo.
+                  </div>
+                </button>
+              </div>
+            </div>
+
             {/* Seletor de Ciclo de Faturamento */}
             <div>
               <span id="pix-cycle-lbl" className="b2b-field-lbl" style={{ marginBottom: 6, display: 'block' }}>
@@ -5148,7 +5756,9 @@ export default function GymPanel({
                     </span>
                   </div>
                   <div style={{ fontSize: 14, color: 'var(--label-2)', marginTop: 4 }}>
-                    Pagamento à vista via PIX (12 meses de acesso)
+                    {paymentMethodChoice === 'mp_subscription'
+                      ? 'Cobrança anual recorrente (12 meses de acesso)'
+                      : 'Pagamento à vista via PIX (12 meses de acesso)'}
                   </div>
                 </button>
 
@@ -5161,7 +5771,9 @@ export default function GymPanel({
                 >
                   <strong style={{ fontSize: 14, color: 'var(--label)' }}>Mensal</strong>
                   <div style={{ fontSize: 14, color: 'var(--label-2)', marginTop: 4 }}>
-                    Cobrança a cada 30 dias via PIX
+                    {paymentMethodChoice === 'mp_subscription'
+                      ? 'Cobrança automática mensal no cartão'
+                      : 'Pagamento avulso válido por 30 dias via PIX'}
                   </div>
                 </button>
               </div>
@@ -5398,6 +6010,66 @@ export default function GymPanel({
             )}
           </div>
         )}
+      </Modal>
+
+      {/* Modal: Cancelamento Self-Service de Renovação */}
+      <Modal
+        open={cancelModalOpen}
+        onClose={() => !cancelingSubscription && setCancelModalOpen(false)}
+        size="md"
+        title="Cancelar Renovação da Assinatura"
+        subtitle="Sem multa de fidelidade. Seu acesso segue garantido até o término do ciclo já pago."
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8, flexWrap: 'wrap' }}>
+            <Button variant="ghost" size="sm" onClick={handleDownloadLgpdBackup} disabled={cancelingSubscription}>
+              Exportar Dados (LGPD)
+            </Button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button variant="ghost" onClick={() => setCancelModalOpen(false)} disabled={cancelingSubscription}>
+                Voltar
+              </Button>
+              <Button
+                variant="danger"
+                loading={cancelingSubscription}
+                onClick={handleCancelSubscription}
+              >
+                {cancelingSubscription ? 'Cancelando...' : 'Confirmar Cancelamento'}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <form onSubmit={handleCancelSubscription} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div
+            className="b2b-subcard"
+            style={{
+              fontSize: 14,
+              lineHeight: 1.55,
+              color: 'var(--label)',
+              border: '1px solid var(--sep)'
+            }}
+          >
+            <strong>O que acontece ao confirmar:</strong>
+            <div>
+              • A cobrança futura {tenant.mpPreapprovalId ? 'no Mercado Pago será cancelada imediatamente' : 'não será renovada'}.
+            </div>
+            <div>
+              • Professores e alunos mantêm acesso normal até{' '}
+              <strong>{tenant.nextBillingAt ? fmtDateBR(tenant.nextBillingAt) : 'o fim do período vigente'}</strong>.
+            </div>
+            <div>
+              • Você pode baixar o backup completo (alunos, treinos e avaliações) em JSON clicando em <strong>Exportar Dados (LGPD)</strong> antes ou após cancelar.
+            </div>
+          </div>
+
+          <TextArea
+            label="Motivo do cancelamento (opcional)"
+            rows={3}
+            value={cancelReason}
+            onChange={setCancelReason}
+            placeholder="Conte brevemente o que motivou o cancelamento..."
+          />
+        </form>
       </Modal>
 
       <BatchImportModal

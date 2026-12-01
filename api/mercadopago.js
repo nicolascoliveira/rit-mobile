@@ -40,7 +40,8 @@ export async function mpIdempotentRequest({
   idempotencyKey: providedKey = '',
   body,
   maxAttempts = 2,
-  retryDelayMs = 150
+  retryDelayMs = 150,
+  errorPrefix = 'Erro ao gerar PIX'
 }) {
   const idempotencyKey = ensureIdempotencyUuid(providedKey);
   const attemptsCap = Math.max(1, Number(maxAttempts || 1));
@@ -77,7 +78,7 @@ export async function mpIdempotentRequest({
 
     const isRetryableStatus = response.status === 429 || response.status >= 500;
     const errorMsg = data?.message || data?.error || `Falha na API do Mercado Pago (${response.status})`;
-    const err = new Error(`Erro ao gerar PIX: ${errorMsg}`);
+    const err = new Error(`${errorPrefix}: ${errorMsg}`);
     err.status = response.status;
     err.retryable = isRetryableStatus;
     err.idempotencyKey = idempotencyKey;
@@ -306,6 +307,249 @@ export async function getPayment(paymentId) {
     throw err;
   }
 
+  return data;
+}
+
+/**
+ * Cria uma assinatura recorrente (Preapproval) no Mercado Pago (`/preapproval`).
+ */
+export async function createRecurringSubscription({
+  reason = 'Assinatura Rit',
+  payerEmail = 'financeiro@treinerit.com.br',
+  transactionAmount,
+  frequency = 1,
+  frequencyType = 'months',
+  currencyId = 'BRL',
+  externalReference = '',
+  backUrl = 'https://painel.treinerit.com.br/painel/billing',
+  notificationUrl = '',
+  idempotencyKey: providedIdempotencyKey = '',
+  maxAttempts = 2,
+  retryDelayMs = 150
+}) {
+  const parsedAmount = Number(transactionAmount);
+  const numAmount = Number.isFinite(parsedAmount) ? Math.max(0.01, Number(parsedAmount.toFixed(2))) : 0.01;
+  const freq = Math.max(1, Math.trunc(Number(frequency) || 1));
+  const freqType = frequencyType === 'years' ? 'years' : 'months';
+  const idempotencyKey = ensureIdempotencyUuid(providedIdempotencyKey);
+
+  if (!isMercadoPagoConfigured()) {
+    if (process.env.NODE_ENV === 'production' && !isPixSimulationAllowed()) {
+      const err = new Error('Gateway Mercado Pago não configurado em produção.');
+      err.statusCode = 503;
+      throw err;
+    }
+    const mockId = 'mp_pre_sim_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
+    const cleanBack = String(backUrl || 'https://painel.treinerit.com.br/painel/billing').trim();
+    const sep = cleanBack.includes('?') ? '&' : '?';
+    return {
+      id: mockId,
+      status: 'pending',
+      initPoint: `${cleanBack}${sep}preapproval_id=${encodeURIComponent(mockId)}&mock=1`,
+      reason: String(reason || 'Assinatura Rit').slice(0, 120),
+      transactionAmount: numAmount,
+      frequency: freq,
+      frequencyType: freqType,
+      currencyId: currencyId || 'BRL',
+      externalReference: String(externalReference || '').slice(0, 200),
+      backUrl: cleanBack,
+      idempotencyKey,
+      mock: true
+    };
+  }
+
+  const token = getMercadoPagoToken();
+  const payload = {
+    reason: String(reason || 'Assinatura Rit').slice(0, 120),
+    payer_email: String(payerEmail || 'financeiro@treinerit.com.br').trim(),
+    external_reference: String(externalReference || '').slice(0, 200),
+    back_url: String(backUrl || 'https://painel.treinerit.com.br/painel/billing').trim(),
+    auto_recurring: {
+      frequency: freq,
+      frequency_type: freqType,
+      transaction_amount: numAmount,
+      currency_id: currencyId || 'BRL'
+    }
+  };
+  if (notificationUrl && !notificationUrl.includes('localhost') && !notificationUrl.includes('127.0.0.1')) {
+    payload.notification_url = notificationUrl;
+  }
+
+  const { data } = await mpIdempotentRequest({
+    endpointPath: '/preapproval',
+    method: 'POST',
+    token,
+    idempotencyKey,
+    body: payload,
+    maxAttempts,
+    retryDelayMs,
+    errorPrefix: 'Erro ao criar assinatura recorrente'
+  });
+
+  return {
+    id: String(data.id),
+    status: data.status || 'pending',
+    initPoint: data.init_point || data.sandbox_init_point || '',
+    reason: data.reason || payload.reason,
+    transactionAmount: Number(data.auto_recurring?.transaction_amount || numAmount),
+    frequency: Number(data.auto_recurring?.frequency || freq),
+    frequencyType: data.auto_recurring?.frequency_type || freqType,
+    currencyId: data.auto_recurring?.currency_id || currencyId || 'BRL',
+    externalReference: data.external_reference || payload.external_reference,
+    backUrl: data.back_url || payload.back_url,
+    idempotencyKey,
+    mock: false
+  };
+}
+
+/**
+ * Consulta uma assinatura recorrente (`/preapproval/{id}`) no Mercado Pago.
+ */
+export async function getRecurringSubscription(preapprovalId) {
+  const cleanId = String(preapprovalId || '').trim();
+  if (!cleanId || !/^[A-Za-z0-9_-]{1,100}$/.test(cleanId)) {
+    const err = new Error('ID da assinatura inválido ou não informado');
+    err.status = 400;
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const isSimulatedId = cleanId.startsWith('mp_pre_sim_');
+  if (process.env.NODE_ENV === 'production' && !isPixSimulationAllowed()) {
+    if (!isMercadoPagoConfigured()) {
+      const err = new Error('Gateway Mercado Pago não configurado em produção.');
+      err.statusCode = 503;
+      throw err;
+    }
+    if (isSimulatedId) {
+      const err = new Error('Identificador de assinatura simulada rejeitado em produção.');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  if (!isMercadoPagoConfigured() || isSimulatedId) {
+    return {
+      id: cleanId,
+      status: 'pending',
+      external_reference: '',
+      auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: 0, currency_id: 'BRL' },
+      mock: true
+    };
+  }
+
+  const token = getMercadoPagoToken();
+  const response = await fetch(`${getMpApiBase()}/preapproval/${encodeURIComponent(cleanId)}`, {
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Accept': 'application/json'
+    }
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    const err = new Error(`Erro ao consultar assinatura no Mercado Pago: ${data?.message || response.status}`);
+    err.status = response.status;
+    throw err;
+  }
+  return data;
+}
+
+/**
+ * Cancela uma assinatura recorrente (`PUT /preapproval/{id}` com `status: 'cancelled'`) no Mercado Pago.
+ */
+export async function cancelRecurringSubscription(preapprovalId, { idempotencyKey: providedKey = '', maxAttempts = 2, retryDelayMs = 150 } = {}) {
+  const cleanId = String(preapprovalId || '').trim();
+  if (!cleanId || !/^[A-Za-z0-9_-]{1,100}$/.test(cleanId)) {
+    const err = new Error('ID da assinatura inválido ou não informado');
+    err.status = 400;
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const isSimulatedId = cleanId.startsWith('mp_pre_sim_');
+  if (process.env.NODE_ENV === 'production' && !isPixSimulationAllowed()) {
+    if (!isMercadoPagoConfigured()) {
+      const err = new Error('Gateway Mercado Pago não configurado em produção.');
+      err.statusCode = 503;
+      throw err;
+    }
+    if (isSimulatedId) {
+      const err = new Error('Identificador de assinatura simulada rejeitado em produção.');
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+
+  const idempotencyKey = ensureIdempotencyUuid(providedKey);
+  if (!isMercadoPagoConfigured() || isSimulatedId) {
+    return {
+      id: cleanId,
+      status: 'cancelled',
+      idempotencyKey,
+      mock: true
+    };
+  }
+
+  const token = getMercadoPagoToken();
+  const { data } = await mpIdempotentRequest({
+    endpointPath: `/preapproval/${encodeURIComponent(cleanId)}`,
+    method: 'PUT',
+    token,
+    idempotencyKey,
+    body: { status: 'cancelled' },
+    maxAttempts,
+    retryDelayMs,
+    errorPrefix: 'Erro ao cancelar assinatura recorrente'
+  });
+
+  return {
+    id: String(data.id || cleanId),
+    status: data.status || 'cancelled',
+    idempotencyKey,
+    mock: false
+  };
+}
+
+/**
+ * Consulta um pagamento autorizado de assinatura recorrente (`/authorized_payments/{id}`).
+ */
+export async function getAuthorizedPayment(authorizedPaymentId) {
+  const cleanId = String(authorizedPaymentId || '').trim();
+  if (!cleanId || !/^[A-Za-z0-9_-]{1,100}$/.test(cleanId)) {
+    const err = new Error('ID do pagamento recorrente inválido ou não informado');
+    err.status = 400;
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (process.env.NODE_ENV === 'production' && !isPixSimulationAllowed() && !isMercadoPagoConfigured()) {
+    const err = new Error('Gateway Mercado Pago não configurado em produção.');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  if (!isMercadoPagoConfigured()) {
+    return {
+      id: cleanId,
+      status: 'pending',
+      transaction_amount: 0,
+      mock: true
+    };
+  }
+
+  const token = getMercadoPagoToken();
+  const response = await fetch(`${getMpApiBase()}/authorized_payments/${encodeURIComponent(cleanId)}`, {
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Accept': 'application/json'
+    }
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    const err = new Error(`Erro ao consultar cobrança recorrente no Mercado Pago: ${data?.message || response.status}`);
+    err.status = response.status;
+    throw err;
+  }
   return data;
 }
 

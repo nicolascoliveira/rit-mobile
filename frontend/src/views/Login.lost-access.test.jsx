@@ -31,7 +31,7 @@ vi.mock('../store/useUI.js', () => {
 vi.mock('../lib/api.js', () => ({
   webauthnOK: () => mocks.webauthn, passkeyLogin: vi.fn(), passkeyRegister: vi.fn(), BIO: 'your fingerprint', bio: () => 'your fingerprint',
   api: vi.fn(), passkeyAssertion: vi.fn(), passwordLogin: vi.fn(), passwordRegister: vi.fn(), passwordResetRedeem: vi.fn(),
-  createPasskey: vi.fn(),
+  sendVerificationCode: vi.fn(), createPasskey: vi.fn(),
 }))
 vi.mock('../lib/mobile.js', () => ({ get MOBILE() { return mocks.MOBILE }, nativePlatform: async () => null, isAndroid: async () => false }))
 vi.mock('../components/Passkeys.jsx', () => ({ openDeviceLinkRedeem: vi.fn(() => { mocks.redeem = true }) }))
@@ -63,11 +63,15 @@ describe('Login: Lost access?', () => {
     act(() => button(page, 'Lost access?').click())
     expect(mocks.sheets).toHaveLength(1)
   })
-  it('is there on a password-only browser too', () => {
+  it('is there on a password-only browser too (under Outras opções de acesso)', () => {
     mocks.webauthn = false
     mocks.config = { password_login: true }
     const page = mount(<Login />)
+    expect(button(page, 'Outras opções de acesso')).toBeTruthy()
+    act(() => button(page, 'Outras opções de acesso').click())
     expect(button(page, 'Lost access?')).toBeTruthy()
+    act(() => button(page, 'Lost access?').click())
+    expect(mocks.sheets).toHaveLength(1)
   })
 })
 

@@ -52,11 +52,22 @@ describe('boot watchdog', () => {
   it('says which script could not be loaded', () => {
     const s = document.createElement('script')
     s.type = 'text/plain'   // happy-dom would try to fetch it otherwise; the event is the same
-    s.src = 'https://gym.test/assets/index-B93PyrcZ.js'
+    const src = `${window.location.origin}/assets/index-B93PyrcZ.js`
+    s.src = src
     document.body.appendChild(s)
     s.dispatchEvent(new Event('error'))
     expect(boot().className).toBe('fail')
-    expect(boot().querySelector('code').textContent).toContain('Falha ao carregar https://gym.test/assets/index-B93PyrcZ.js')
+    expect(boot().querySelector('code').textContent).toContain(`Falha ao carregar ${src}`)
+  })
+
+  it('ignores third-party script load failures so CSP or slow CDNs do not break boot', () => {
+    const s = document.createElement('script')
+    s.type = 'text/plain'
+    s.src = 'https://static.cloudflareinsights.com/beacon.min.js'
+    document.body.appendChild(s)
+    s.dispatchEvent(new Event('error'))
+    expect(boot().className).toBe('')
+    expect(boot().querySelector('svg')).not.toBeNull()
   })
 
   it('ignores an image that failed to load, and an ordinary error until the 10 s are up', () => {

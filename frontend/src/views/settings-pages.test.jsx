@@ -50,6 +50,7 @@ globalThis.__APP_VERSION__ ??= 'test'
 
 let host, root
 beforeEach(() => {
+  process.env.VITE_FULL_SURFACE = '1'
   mocks.S = {
     unit: 'kg', restSec: 90, restPauseSec: 15, sound: true, vibrate: true, effort: 'none', gifSize: 'full', lang: 'en',
     workouts: [], routines: [], exWeights: {}, equipProfiles: [{ id: 'p1', name: 'Home', equipment: [] }], activeEquipId: 'p1',
@@ -70,6 +71,7 @@ beforeEach(() => {
   root = createRoot(host)
 })
 afterEach(() => {
+  delete process.env.VITE_FULL_SURFACE
   act(() => root.unmount())
   host.remove()
   delete navigator.vibrate
@@ -614,5 +616,29 @@ describe('Install app row in Settings (logged-in and guest web)', () => {
     const tr = k => ptBR[k] || k
     const web = { ...guestWeb, user: { id: 'u1' } }
     expect(searchSettings('instalar', web, tr).map(h => h.title)).toEqual(['Install app'])
+  })
+})
+
+describe('MVP feature flag hiding (VITE_FULL_SURFACE unset)', () => {
+  it('hides power-user pages and rows (Fine-tuning, Plates, Seasonal themes, Spoken cues, AI Coach) when VITE_FULL_SURFACE is unset', () => {
+    delete process.env.VITE_FULL_SURFACE
+    expect(pageVisible('advanced', guestWeb)).toBe(false)
+    expect(pageVisible('themes', guestWeb)).toBe(false)
+    expect(pageVisible('watch', { ...guestWeb, ios: true })).toBe(false)
+    expect(searchSettings('plates', guestWeb, s => s).map(h => h.title)).not.toContain('Plates')
+    expect(searchSettings('spoken cues', guestWeb, s => s)).toEqual([])
+    expect(searchSettings('seasonal', guestWeb, s => s)).toEqual([])
+
+    mount('workout')
+    expect(titles()).not.toContain('Fine-tuning')
+
+    mount('alerts')
+    expect(titles()).not.toContain('Spoken cues')
+
+    mount('look')
+    expect(titles()).not.toContain('Seasonal themes')
+
+    mount('equipment')
+    expect(titles()).not.toContain('Plates')
   })
 })

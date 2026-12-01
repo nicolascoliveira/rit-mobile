@@ -62,25 +62,29 @@ export default function InstallPwaBanner({ compact = false }) {
   if (MOBILE || standalone || (typeof process !== 'undefined' && process.env.NODE_ENV === 'test')) return null
 
   return (
-    <div style={{ marginTop: compact ? 8 : 12 }}>
+    <div style={{ marginTop: compact ? 4 : 12, width: '100%' }}>
       <button
         type="button"
         onClick={() => triggerPwaInstall(appName)}
         className="btn ghost sm"
         style={{
           width: '100%',
+          minHeight: 42,
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
           gap: 8,
-          border: '1px dashed var(--line-2, rgba(255,255,255,0.16))',
-          borderRadius: 12,
-          padding: '10px 14px',
+          border: '1px solid var(--v8-provider-border, var(--line-2, rgba(255,255,255,0.14)))',
+          background: 'transparent',
+          borderRadius: 10,
+          padding: '8px 14px',
+          fontSize: 14,
           fontWeight: 600,
-          color: 'var(--acc-ink, #a3e635)'
+          color: 'var(--v8-link, var(--acc-ink, #D0FF00))'
         }}
       >
-        <span><Icon name="download" /> {t('Install {0} on your phone', appName)}</span>
+        <Icon name="download" size={16} />
+        <span>{t('Install {0} on your phone', appName)}</span>
       </button>
     </div>
   )

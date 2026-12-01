@@ -22,6 +22,13 @@ const COPY = {
 
 const copyFor = lang => COPY[lang] || COPY.en;
 
+function formatTrainerLabel(raw, isEn = false) {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  if (isEn) return /^coach\b/i.test(clean) ? clean : `Coach ${clean}`;
+  return /^(prof\.?|profa\.?|professor|professora)\b/i.test(clean) ? clean : `Prof. ${clean}`;
+}
+
 // A routine's `emoji` field held a literal emoji until the glyph redesign; since then it holds
 // an icon key ('dumbbell', 'figureRun') that the app renders as an SVG. A push notification has
 // no SVG to render, so an unmapped key reaches the phone as its own name — "dumbbell Push
@@ -103,7 +110,7 @@ export function prescriptionPush(lang, { trainerName = '', tenantName = '', rout
     };
   }
 
-  const sender = trainerName ? `Prof. ${trainerName}` : (tenantName || 'Sua academia');
+  const sender = trainerName ? formatTrainerLabel(trainerName, false) : (tenantName || 'Sua academia');
   return {
     title: count > 1 ? `📋 ${count} novas fichas liberadas no Rit!` : '📋 Nova ficha liberada no Rit!',
     body: preview
@@ -144,7 +151,7 @@ export function routineRenewalPush(lang, { daysSince = 25, trainerName = '' } = 
       url: '#/'
     };
   }
-  const by = trainerName ? ` com Prof. ${trainerName}` : '';
+  const by = trainerName ? ` com ${formatTrainerLabel(trainerName, false)}` : '';
   return {
     title: 'Hora de evoluir sua ficha de treino',
     body: `Sua ficha atual já completou ${daysSince} dias de ciclo. Combine a renovação${by} para o próximo nível!`,
@@ -155,7 +162,7 @@ export function routineRenewalPush(lang, { daysSince = 25, trainerName = '' } = 
 
 export function videoReviewPush(lang, { exerciseName = 'Exercício', trainerName = '', status = 'reviewed' } = {}) {
   const isEn = typeof lang === 'string' && lang.toLowerCase().startsWith('en');
-  const who = trainerName ? (isEn ? `Coach ${trainerName}` : `Prof. ${trainerName}`) : (isEn ? 'Your coach' : 'Seu professor');
+  const who = trainerName ? formatTrainerLabel(trainerName, isEn) : (isEn ? 'Your coach' : 'Seu professor');
   if (isEn) {
     return {
       title: status === 'adjust_needed' ? `Form tip on ${exerciseName}` : `Form reviewed: ${exerciseName}`,
@@ -174,7 +181,7 @@ export function videoReviewPush(lang, { exerciseName = 'Exercício', trainerName
 
 export function assessmentPush(lang, { trainerName = '', weightKg = null, bodyFat = null } = {}) {
   const isEn = typeof lang === 'string' && lang.toLowerCase().startsWith('en');
-  const who = trainerName ? (isEn ? `Coach ${trainerName}` : `Prof. ${trainerName}`) : (isEn ? 'Your gym' : 'Sua academia');
+  const who = trainerName ? formatTrainerLabel(trainerName, isEn) : (isEn ? 'Your gym' : 'Sua academia');
   const parts = [];
   if (weightKg) parts.push(`${weightKg} kg`);
   if (bodyFat) parts.push(`${bodyFat}% BF`);

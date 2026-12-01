@@ -17,6 +17,12 @@ import { tappable, useRevealActiveChip } from '../lib/use-sheet-keyboard.js'
 import { useAutoMore } from '../lib/use-auto-more.js'
 import { isFav, sortFavouritesFirst, sortYoursFirst, usageOf } from '../lib/favourites.js'
 
+const FEATURED_GYM_RANK = new Map([
+  '0025', '0289', '0314', '0188', '0043', '0739', '0585', '0599', '0586', '0085',
+  '0597', '0598', '0198', '0861', '0293', '0405', '0603', '0334', '0203', '0031',
+  '0294', '0313', '0200', '0201', '0060', '0605', '0594', '0274', '0463', '1163'
+].map((id, i) => [id, i]))
+
 export default function Library() {
   const nav = useNavigate()
   const S = useStore(s => s.S)
@@ -45,7 +51,22 @@ export default function Library() {
   // while searching, the exercises you have logged or planned follow right after them.
   const narrowedList = eqOn ? eqFiltered.filter(e => e.eq === eqOn) : eqFiltered
   const usage = useMemo(() => (q.trim() ? usageOf(S) : null), [q, S.routines, S.workouts])
-  const f = usage ? sortYoursFirst(narrowedList, S, usage) : sortFavouritesFirst(narrowedList, S)
+  const f = useMemo(() => {
+    if (usage) return sortYoursFirst(narrowedList, S, usage)
+    const favSorted = sortFavouritesFirst(narrowedList, S)
+    if (q.trim()) return favSorted
+    return [...favSorted].sort((a, b) => {
+      const fa = isFav(S, a.id) ? 0 : 1
+      const fb = isFav(S, b.id) ? 0 : 1
+      if (fa !== fb) return fa - fb
+      const ca = a.custom ? 0 : 1
+      const cb = b.custom ? 0 : 1
+      if (ca !== cb) return ca - cb
+      const ra = FEATURED_GYM_RANK.get(a.id) ?? 9999
+      const rb = FEATURED_GYM_RANK.get(b.id) ?? 9999
+      return ra - rb
+    })
+  }, [usage, narrowedList, S, q])
   useRevealActiveChip(bpStrip, bp)
   // Type and equipment live in the Filters sheet (P7). It works out its own options from the same
   // search and body part, so a choice it offers is never a dead end either.

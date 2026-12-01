@@ -1983,6 +1983,12 @@ textarea.field {
   }
 }
 
+@media (max-width: 520px) {
+  .portal-topbar-pill {
+    display: none;
+  }
+}
+
 @media (max-width: 380px) {
   /* Telas bem estreitas: o selo vira só o ícone para os três botões caberem. */
   .portal-topbar-pill {
@@ -2152,46 +2158,53 @@ textarea.field {
 }
 
 /* =====================================================================
-   Login & Cadastro B2B: identidade oficial Rit (#D0FF00) refinada
-   (mesma linguagem minimalista do App do Aluno, sem brilho neon)
+   Login & Cadastro B2B: identidade oficial Rit (#D0FF00) — Estética V8
    ===================================================================== */
 .b2b-auth-screen {
   --acc: #D0FF00;
   --acc-2: #a8cc00;
-  --on-acc: #0A0B0D;
+  --on-acc: #080808;
   --acc-ink: #D0FF00;
   --acc-soft: color-mix(in srgb, #D0FF00 10%, transparent);
   --acc-line: color-mix(in srgb, #D0FF00 38%, transparent);
-  --auth-card-bg: #111317;
-  --auth-card-border: rgba(255, 255, 255, 0.08);
-  --auth-input-bg: #15171C;
-  --auth-input-border: rgba(255, 255, 255, 0.12);
-  --auth-ink: #F5F6F7;
-  --auth-muted: rgba(245, 246, 247, 0.58);
-  --auth-subtle: rgba(245, 246, 247, 0.42);
-  background: #0A0B0D;
+  --auth-card-bg: #111113;
+  --auth-card-border: rgba(255, 255, 255, 0.09);
+  --auth-card-glow: radial-gradient(ellipse 380px 180px at 50% -4%, rgba(208, 255, 0, 0.18), transparent 72%);
+  --auth-input-bg: #18191c;
+  --auth-input-border: rgba(255, 255, 255, 0.11);
+  --auth-provider-bg: #17181b;
+  --auth-provider-border: rgba(255, 255, 255, 0.12);
+  --auth-ink: #FEFFFC;
+  --auth-muted: #a1a1aa;
+  --auth-subtle: #8e8e93;
+  --auth-link: #D0FF00;
+  background: #080808;
   color: var(--auth-ink);
 }
 
 :root[data-theme="light"] .b2b-auth-screen {
-  --acc-ink: #4d6600;
+  --acc-ink: #15803d;
   --auth-card-bg: #FFFFFF;
-  --auth-card-border: rgba(15, 23, 42, 0.09);
-  --auth-input-bg: #F6F7F9;
-  --auth-input-border: rgba(15, 23, 42, 0.14);
-  --auth-ink: #0F1216;
-  --auth-muted: rgba(15, 18, 22, 0.62);
-  --auth-subtle: rgba(15, 18, 22, 0.48);
-  background: #F3F4F6;
+  --auth-card-border: rgba(8, 8, 8, 0.08);
+  --auth-card-glow: radial-gradient(ellipse 380px 180px at 50% -4%, rgba(208, 255, 0, 0.24), transparent 72%);
+  --auth-input-bg: #f8f9f7;
+  --auth-input-border: rgba(8, 8, 8, 0.12);
+  --auth-provider-bg: #ffffff;
+  --auth-provider-border: rgba(8, 8, 8, 0.12);
+  --auth-ink: #080808;
+  --auth-muted: #52525b;
+  --auth-subtle: #6b7280;
+  --auth-link: #15803d;
+  background: #F4F5F2;
   color: var(--auth-ink);
 }
 
 .b2b-auth-card {
-  background: var(--auth-card-bg);
+  background: var(--auth-card-glow), var(--auth-card-bg);
   border: 1px solid var(--auth-card-border);
-  border-radius: 28px;
-  padding: 30px 32px 28px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  border-radius: 24px;
+  padding: 32px 28px 26px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -2199,7 +2212,7 @@ textarea.field {
 }
 
 :root[data-theme="light"] .b2b-auth-card {
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.07);
+  box-shadow: 0 18px 52px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 
 .b2b-auth-topbar {
@@ -2207,7 +2220,7 @@ textarea.field {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
   min-height: 36px;
 }
 
@@ -2235,37 +2248,39 @@ textarea.field {
 .b2b-auth-brand {
   display: flex;
   align-items: center;
+  justify-content: center;
   margin: 0 0 20px;
 }
 
 .b2b-auth-brand img {
-  height: 30px;
+  height: 34px;
   width: auto;
-  max-width: 150px;
+  max-width: 160px;
   object-fit: contain;
   display: block;
 }
 
 .b2b-auth-title {
-  margin: 0 0 6px;
-  font-size: 26px;
-  font-weight: 500;
+  margin: 0 0 8px;
+  font-size: 32px;
+  font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.18;
   color: var(--auth-ink);
 }
 
 .b2b-auth-subtitle {
-  margin: 0 0 22px;
+  margin: 0 0 20px;
   font-size: 14px;
-  line-height: 1.5;
+  font-weight: 500;
+  line-height: 1.48;
   color: var(--auth-muted);
 }
 
 .b2b-auth-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .b2b-auth-field {
@@ -2276,8 +2291,8 @@ textarea.field {
 
 .b2b-auth-label {
   font-size: 14px;
-  font-weight: 400;
-  color: color-mix(in srgb, var(--auth-ink) 78%, transparent);
+  font-weight: 500;
+  color: color-mix(in srgb, var(--auth-ink) 82%, transparent);
   line-height: 1.3;
   padding-left: 2px;
 }
@@ -2290,13 +2305,14 @@ textarea.field {
 
 .b2b-auth-input {
   width: 100%;
-  height: 46px;
-  padding: 0 18px;
-  border-radius: 999px;
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 10px;
   background: var(--auth-input-bg);
   border: 1px solid var(--auth-input-border);
   color: var(--auth-ink);
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 500;
   font-family: inherit;
   box-sizing: border-box;
   transition: border-color var(--fast) var(--ease), background-color var(--fast) var(--ease);
@@ -2308,11 +2324,11 @@ textarea.field {
 
 .b2b-auth-input:focus {
   outline: none;
-  border-color: var(--acc);
+  border-color: var(--auth-link);
 }
 
 :root[data-theme="light"] .b2b-auth-input:focus {
-  border-color: #4d6600;
+  border-color: #15803d;
 }
 
 .b2b-auth-eye {
@@ -2479,14 +2495,14 @@ textarea.field {
 
 .b2b-auth-pill {
   width: 100%;
-  min-height: 50px;
-  padding: 12px 22px;
-  border-radius: 999px;
-  background: var(--acc);
-  color: var(--on-acc);
+  min-height: 48px;
+  padding: 12px 20px;
+  border-radius: 10px;
+  background: #D0FF00;
+  color: #080808;
   border: none;
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   letter-spacing: -0.01em;
   display: inline-flex;
   align-items: center;
@@ -2495,15 +2511,15 @@ textarea.field {
   cursor: pointer;
   text-decoration: none;
   box-sizing: border-box;
-  transition: transform var(--fast) var(--ease), filter var(--fast) var(--ease), opacity var(--fast) var(--ease);
+  transition: transform var(--fast) var(--ease), background-color var(--fast) var(--ease), opacity var(--fast) var(--ease);
 }
 
 .b2b-auth-pill:hover:not(:disabled) {
-  filter: brightness(1.06);
+  background: #dcff33;
 }
 
 .b2b-auth-pill:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.99);
 }
 
 .b2b-auth-pill:disabled {
@@ -2511,17 +2527,113 @@ textarea.field {
   cursor: not-allowed;
 }
 
+.b2b-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 18px 0;
+  color: var(--auth-subtle);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.b2b-auth-divider::before,
+.b2b-auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--auth-card-border);
+}
+
+.b2b-auth-provider {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--auth-provider-border);
+  background: var(--auth-provider-bg);
+  color: var(--auth-ink);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  text-decoration: none;
+  box-sizing: border-box;
+  transition: border-color var(--fast) var(--ease), background-color var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.b2b-auth-provider:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--auth-ink) 26%, transparent);
+  background: color-mix(in srgb, var(--auth-ink) 4%, var(--auth-provider-bg));
+}
+
+.b2b-auth-provider:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.b2b-auth-provider:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.b2b-auth-note {
+  margin: 0;
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: var(--acc-soft);
+  border: 1px solid var(--acc-line);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--auth-ink);
+}
+
+.b2b-otp-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.b2b-otp-box {
+  width: 100%;
+  height: 52px;
+  border-radius: 12px;
+  border: 1.5px solid var(--auth-input-border);
+  background: var(--auth-input-bg);
+  color: var(--auth-ink);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  padding: 0;
+  box-sizing: border-box;
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), background-color var(--fast) var(--ease);
+}
+
+.b2b-otp-box:focus {
+  border-color: var(--auth-link);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--auth-link) 18%, transparent);
+}
+
+.b2b-otp-box.filled {
+  border-color: color-mix(in srgb, var(--auth-link) 62%, var(--auth-input-border));
+}
+
 .b2b-auth-link {
   background: none;
   border: none;
   padding: 0;
   cursor: pointer;
-  color: var(--acc-ink);
+  color: var(--auth-link);
   font-size: 14px;
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: color-mix(in srgb, var(--acc-ink) 45%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--auth-link) 45%, transparent);
 }
 
 .b2b-auth-footer {
@@ -2549,12 +2661,17 @@ textarea.field {
     box-shadow: none;
     min-height: 100dvh;
     padding: 20px 20px 28px;
-    background: #0A0B0D;
+    background: var(--auth-card-glow), var(--auth-card-bg);
   }
 
-  :root[data-theme="light"] .b2b-auth-card {
-    background: #FFFFFF;
-    box-shadow: none;
+  .b2b-otp-grid {
+    gap: 6px;
+  }
+
+  .b2b-otp-box {
+    height: 48px;
+    font-size: 20px;
+    border-radius: 10px;
   }
 
   .b2b-plan-grid {

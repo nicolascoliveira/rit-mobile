@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Icon from '../components/Icon.jsx';
+import OtpCodeInput from '../components/OtpCodeInput.jsx';
 import { Button, StatusPill } from '../components/ui.jsx';
 import { portalApi, toast, getStudentAppUrl } from '../lib/api.js';
 import { isNativePortalApp, openStudentNativeApp } from '../lib/native.js';
@@ -44,6 +45,7 @@ export default function AuthView({
   onToggleTheme,
   onRefreshBootstrap,
   onBackToLanding,
+  onOpenLegal,
   initialMode = 'login',
   initialAccountType = 'gym'
 }) {
@@ -208,8 +210,7 @@ export default function AuthView({
           phone: signupPhone.trim(),
           password: signupPassword,
           planId: signupPlanId,
-          termsAccepted: true,
-          termsAcceptedAt: new Date().toISOString()
+          termsAccepted: true
         },
         tenantId: ''
       });
@@ -644,13 +645,39 @@ export default function AuthView({
                       />
                       <span>
                         Li e concordo com os{' '}
-                        <button
-                          type="button"
+                        <a
+                          href="/termos"
+                          target="_blank"
+                          rel="noopener noreferrer"
                           className="b2b-auth-link"
-                          onClick={() => setShowLegalSummary(v => !v)}
+                          style={{ fontSize: 14 }}
                         >
-                          Termos de Uso e Política de Privacidade (LGPD)
-                        </button>
+                          Termos de Uso &amp; DPA
+                        </a>
+                        {' '}e a{' '}
+                        <a
+                          href="/privacidade"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="b2b-auth-link"
+                          style={{ fontSize: 14 }}
+                        >
+                          Política de Privacidade (LGPD)
+                        </a>
+                        {onOpenLegal && (
+                          <>
+                            {' '}(
+                            <button
+                              type="button"
+                              className="b2b-auth-link"
+                              style={{ fontSize: 14 }}
+                              onClick={() => setShowLegalSummary(v => !v)}
+                            >
+                              resumo Art. 11
+                            </button>
+                            )
+                          </>
+                        )}
                       </span>
                     </label>
                     {showLegalSummary && (
@@ -684,6 +711,29 @@ export default function AuthView({
                   </div>
                 </form>
 
+                <div className="b2b-auth-divider">Ou</div>
+
+                {isNativePortalApp() ? (
+                  <button
+                    type="button"
+                    className="b2b-auth-provider"
+                    onClick={() => openStudentNativeApp(gyms[0]?.id || '')}
+                  >
+                    <Icon name="phoneScreen" size={18} />
+                    <span>Acessar App do Aluno</span>
+                  </button>
+                ) : (
+                  <a
+                    href={getStudentAppUrl(gyms[0]?.id || '')}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="b2b-auth-provider"
+                  >
+                    <Icon name="phoneScreen" size={18} />
+                    <span>Acessar App do Aluno</span>
+                  </a>
+                )}
+
                 <div style={{ marginTop: 18, textAlign: 'center', fontSize: 14, color: 'var(--auth-muted)' }}>
                   Já possui conta na Rit?{' '}
                   <button
@@ -697,7 +747,9 @@ export default function AuthView({
               </>
             ) : b2bMode === 'forgot' ? (
               <>
-                <h1 className="b2b-auth-title">Recuperar senha</h1>
+                <h1 className="b2b-auth-title">
+                  {forgotChallenge ? 'Defina sua nova senha' : 'Recuperar senha'}
+                </h1>
                 <p className="b2b-auth-subtitle">
                   {forgotChallenge
                     ? 'Digite o código de 6 dígitos recebido e defina uma nova senha de acesso ao painel.'
@@ -719,6 +771,9 @@ export default function AuthView({
                         required
                       />
                     </div>
+                    <p className="b2b-auth-note">
+                      Enviamos um código de 6 dígitos válido por <strong>10 minutos</strong> para você criar uma nova senha com segurança.
+                    </p>
                     <div style={{ marginTop: 4 }}>
                       <button
                         type="submit"
@@ -731,17 +786,7 @@ export default function AuthView({
                   </form>
                 ) : (
                   <form className="b2b-auth-form" onSubmit={handleConfirmResetPassword}>
-                    <div
-                      style={{
-                        padding: '12px 14px',
-                        borderRadius: 12,
-                        background: 'rgba(208, 255, 0, 0.08)',
-                        border: '1px solid rgba(208, 255, 0, 0.25)',
-                        fontSize: 14,
-                        lineHeight: 1.45,
-                        color: 'var(--auth-ink)'
-                      }}
-                    >
+                    <div className="b2b-auth-note">
                       Código enviado para{' '}
                       <strong>
                         {forgotChallenge.primaryChannel === 'whatsapp'
@@ -752,18 +797,13 @@ export default function AuthView({
                     </div>
 
                     <div className="b2b-auth-field">
-                      <label className="b2b-auth-label" htmlFor="forgot-otp">Código de 6 dígitos</label>
-                      <input
-                        id="forgot-otp"
-                        className="b2b-auth-input"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        placeholder="000000"
+                      <label className="b2b-auth-label" htmlFor="forgot-otp-0">Código de 6 dígitos</label>
+                      <OtpCodeInput
+                        idPrefix="forgot-otp"
                         value={forgotCode}
-                        onChange={e => setForgotCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        autoComplete="one-time-code"
-                        required
+                        onChange={setForgotCode}
+                        disabled={loading}
+                        autoFocus
                       />
                     </div>
 
@@ -785,19 +825,22 @@ export default function AuthView({
                         className="b2b-auth-pill"
                         disabled={loading || forgotCode.length !== 6 || forgotNewPassword.length < 10}
                       >
-                        {loading ? 'Redefinindo…' : 'Redefinir senha e entrar'}
+                        {loading ? 'Redefinindo…' : 'Salvar nova senha e entrar'}
                       </button>
 
                       {forgotChallenge.hasPhone && (
-                        <Button
-                          type="button"
-                          variant="tinted"
-                          block
-                          disabled={forgotChannelBusy || loading}
-                          onClick={e => handleRequestResetOtp(e, 'whatsapp')}
-                        >
-                          {forgotChannelBusy ? 'Enviando no WhatsApp…' : 'Receber código pelo WhatsApp'}
-                        </Button>
+                        <>
+                          <div className="b2b-auth-divider" style={{ margin: '6px 0' }}>Ou</div>
+                          <button
+                            type="button"
+                            className="b2b-auth-provider"
+                            disabled={forgotChannelBusy || loading}
+                            onClick={e => handleRequestResetOtp(e, 'whatsapp')}
+                          >
+                            <Icon name="chat" size={18} />
+                            <span>{forgotChannelBusy ? 'Enviando no WhatsApp…' : 'Receber código pelo WhatsApp'}</span>
+                          </button>
+                        </>
                       )}
 
                       <button
@@ -876,27 +919,50 @@ export default function AuthView({
                   </div>
                 </form>
 
-                <div style={{ marginTop: 20, textAlign: 'center', fontSize: 14, display: 'flex', flexDirection: 'column', gap: 10, color: 'var(--auth-muted)' }}>
-                  <div>
-                    Ainda não possui conta?{' '}
+                <div className="b2b-auth-divider">Ou</div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {isNativePortalApp() ? (
                     <button
                       type="button"
-                      className="b2b-auth-link"
-                      onClick={() => switchB2bMode('signup')}
+                      className="b2b-auth-provider"
+                      onClick={() => openStudentNativeApp(gyms[0]?.id || '')}
                     >
-                      Criar conta grátis (14 dias)
+                      <Icon name="phoneScreen" size={18} />
+                      <span>Acessar App do Aluno</span>
                     </button>
-                  </div>
-                  <div>
+                  ) : (
                     <a
-                      href="https://wa.me/5591985561302?text=Ol%C3%A1%2C%20quero%20tirar%20d%C3%BAvidas%20sobre%20a%20plataforma%20Rit!"
+                      href={getStudentAppUrl(gyms[0]?.id || '')}
                       target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ color: 'var(--auth-muted)', fontSize: 14, fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: 3 }}
+                      rel="noreferrer"
+                      className="b2b-auth-provider"
                     >
-                      Falar com especialista no WhatsApp
+                      <Icon name="phoneScreen" size={18} />
+                      <span>Acessar App do Aluno</span>
                     </a>
-                  </div>
+                  )}
+
+                  <a
+                    href="https://wa.me/5591985561302?text=Ol%C3%A1%2C%20quero%20tirar%20d%C3%BAvidas%20sobre%20a%20plataforma%20Rit!"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="b2b-auth-provider"
+                  >
+                    <Icon name="chat" size={18} />
+                    <span>Falar com especialista no WhatsApp</span>
+                  </a>
+                </div>
+
+                <div style={{ marginTop: 18, textAlign: 'center', fontSize: 14, color: 'var(--auth-muted)' }}>
+                  Ainda não possui conta?{' '}
+                  <button
+                    type="button"
+                    className="b2b-auth-link"
+                    onClick={() => switchB2bMode('signup')}
+                  >
+                    Criar conta grátis (14 dias)
+                  </button>
                 </div>
               </>
             )}

@@ -214,6 +214,23 @@ export function getStudentAppUrl(tenantSlug) {
     : base;
 }
 
+export function getStudentInviteUrl(tenantSlug, inviteCode) {
+  const baseUrl = getStudentAppUrl(tenantSlug);
+  const cleanTenant = String(tenantSlug || '').trim() || 'default';
+  const cleanCode = String(inviteCode || '').trim().toUpperCase();
+  try {
+    const u = new URL(baseUrl);
+    u.searchParams.set('tenant', cleanTenant);
+    if (cleanCode) u.searchParams.set('convite', cleanCode);
+    return u.toString();
+  } catch {
+    const sep = baseUrl.includes('?') ? '&' : '?';
+    const hasTenant = /[?&]tenant=/.test(baseUrl);
+    const prefix = hasTenant ? baseUrl : `${baseUrl}${sep}tenant=${encodeURIComponent(cleanTenant)}`;
+    return cleanCode ? `${prefix}&convite=${encodeURIComponent(cleanCode)}` : prefix;
+  }
+}
+
 /**
  * Generates an unambiguous 12-character temporary password (>= 8 chars).
  */

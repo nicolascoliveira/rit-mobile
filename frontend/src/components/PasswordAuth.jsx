@@ -13,9 +13,10 @@ import { useUI } from '../store/useUI.js'
 import { t } from '../lib/i18n.js'
 import { dateLocale } from '../lib/i18n-core.js'
 import { api, webauthnOK, passkeyAssertion, passwordLogin, passwordRegister, passwordResetRedeem, sendVerificationCode } from '../lib/api.js'
-import { getOrCreateDeviceId, getTrustedDeviceToken, redirectStaffToPortal } from '../lib/rit-native.js'
+import { getOrCreateDeviceId, getTrustedDeviceToken, redirectStaffToPortal, RIT_PORTAL_URL } from '../lib/rit-native.js'
 import { askAddDeviceData } from '../sheets.jsx'
 import Icon from './Icon.jsx'
+import OtpCodeInput from './OtpCodeInput.jsx'
 import { Row, Button } from './ui.jsx'
 
 // The server's floor (api/password.js MIN_LENGTH), checked here first so the common mistake is
@@ -108,6 +109,7 @@ export function passwordError(e) {
     case 'email-unavailable': return 'Não foi possível enviar por e-mail agora. Tente receber pelo WhatsApp.'
     case 'disabled': return t('This account has been disabled.')
     case 'staff-account': return 'Esta conta é de Professor/Gestão. Redirecionando para o Rit Painel...'
+    case 'terms-acceptance-required': return 'Aceite os Termos de Uso e a Política de Privacidade (LGPD) para continuar.'
     case 'busy': return t('The server is busy. Try again in a moment.')
   }
   return e?.message || t('Sign-in failed')
@@ -347,16 +349,12 @@ export function PasswordSignInSheet({ close, onPasskey, requireEmailOtp = false,
         Enviamos um código de 6 dígitos {destinationText} para confirmar este aparelho.
       </div>
       <form onSubmit={submit} noValidate>
-        <input
-          className="input"
+        <OtpCodeInput
           name="otp-code"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          placeholder="000000"
-          maxLength={6}
           value={otpCode}
-          onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          style={{ ...codeStyle, fontSize: 20, letterSpacing: '.28em' }}
+          onChange={setOtpCode}
+          disabled={busy}
+          autoFocus
         />
         {err && <div className="small" role="alert" style={errStyle}>{err}</div>}
         <div style={{ height: 12 }} />
@@ -426,8 +424,18 @@ export function PasswordSignInSheet({ close, onPasskey, requireEmailOtp = false,
         value={name} onChange={e => setName(e.target.value)} {...field} />
       <div style={{ height: 10 }} />
       {reset ? <>
-        <input className="input" name="reset-code" autoComplete="one-time-code" placeholder={t('Reset code')} maxLength={20}
-          value={code} onChange={e => setCode(e.target.value.toUpperCase())} {...field} style={codeStyle} />
+        {forgotOtpState ? (
+          <OtpCodeInput
+            name="reset-code"
+            value={code}
+            onChange={setCode}
+            disabled={busy}
+            autoFocus
+          />
+        ) : (
+          <input className="input" name="reset-code" autoComplete="one-time-code" placeholder={t('Reset code')} maxLength={20}
+            value={code} onChange={e => setCode(e.target.value.toUpperCase())} {...field} style={codeStyle} />
+        )}
         <div style={{ height: 10 }} />
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
           <input className="input" type={showPw ? 'text' : 'password'} name="new-password" autoComplete="new-password" placeholder={t('New password')}
@@ -554,6 +562,7 @@ export function PasswordRegisterForm({
   const [again, setAgain] = useState('')
   const [otpState, setOtpState] = useState(null)
   const [otpCode, setOtpCode] = useState('')
+  const [termsAccepted, setTermsAccepted] = useState(false)
   const [resendingChannel, setResendingChannel] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
@@ -563,7 +572,7 @@ export function PasswordRegisterForm({
   useEffect(() => {
     if (initialPhone && !phone) setPhone(formatPhoneInput(initialPhone))
   }, [initialPhone]) // eslint-disable-line react-hooks/exhaustive-deps
-  const showCodeField = Boolean(inviteOnly || forceShowCode || String(code || '').trim())
+  const showCodeField = true
 
   const handleResendOtp = async channel => {
     if (busy || resendingChannel) return
@@ -611,7 +620,8 @@ export function PasswordRegisterForm({
           phone: tel,
           deviceId: getOrCreateDeviceId(),
           challengeId: otpState.challengeId,
-          otpCode: cleanOtp
+          otpCode: cleanOtp,
+          termsAccepted: true
         })
         if (typeof onRegistered === 'function') onRegistered(u)
         const st = useStore.getState()
@@ -638,6 +648,7 @@ export function PasswordRegisterForm({
       : inviteOnly && !code.trim() ? t('An invite code is required')
       : length(pw) < MIN_PASSWORD ? t('Use at least {0} characters.', MIN_PASSWORD)
       : pw !== again ? t('The two passwords are not the same.')
+      : (requireEmailOtp && !termsAccepted) ? 'Aceite os Termos de Uso e a Política de Privacidade (LGPD) para continuar.'
       : null
     if (bad) { setErr(bad); return }
     setBusy(true); setErr(null)
@@ -660,7 +671,7 @@ export function PasswordRegisterForm({
         }
       }
       const u = requireEmailOtp
-        ? await passwordRegister(n, pw, code.trim(), mail, { phone: tel, requirePhone: true })
+        ? await passwordRegister(n, pw, code.trim(), mail, { phone: tel, requirePhone: true, termsAccepted: true })
         : await passwordRegister(n, pw, code.trim(), mail)
       if (typeof onRegistered === 'function') onRegistered(u)
       const st = useStore.getState()
@@ -677,16 +688,12 @@ export function PasswordRegisterForm({
       <div className="muted small" style={{ marginBottom: 12, lineHeight: 1.45, fontSize: 14 }}>
         Enviamos seu código de verificação de 6 dígitos {destinationText}.
       </div>
-      <input
-        className="input"
+      <OtpCodeInput
         name="otp-code"
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        placeholder="000000"
-        maxLength={6}
         value={otpCode}
-        onChange={e => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-        style={{ ...codeStyle, fontSize: 20, letterSpacing: '.28em' }}
+        onChange={setOtpCode}
+        disabled={busy}
+        autoFocus
       />
       {err && <div className="small" role="alert" style={errStyle}>{err}</div>}
       <div style={{ height: 12 }} />
@@ -765,10 +772,10 @@ export function PasswordRegisterForm({
       <div style={{ height: 10 }} />
       <input className="input" placeholder={t('Invite code')} maxLength={40} value={code}
         onChange={e => setCode(e.target.value.toUpperCase())} style={codeStyle} />
-      <div className="dim small" style={{ marginTop: 6 }}>
+      <div className="dim small" style={{ marginTop: 6, fontSize: 14 }}>
         {inviteOnly
           ? t('This app is invite-only. Enter the code you were given.')
-          : t('Invite code linked to your gym profile.')}
+          : 'Tem um código de convite da sua academia ou personal? Informe aqui (opcional).'}
       </div>
     </>}
     <div style={{ height: 10 }} />
@@ -778,6 +785,28 @@ export function PasswordRegisterForm({
     <input className="input" type="password" name="new-password-again" autoComplete="new-password" placeholder={t('Repeat the password')}
       value={again} onChange={e => setAgain(e.target.value)} />
     <div className="dim small" style={{ marginTop: 6 }}>{t('At least {0} characters. A few unrelated words make a good one.', MIN_PASSWORD)}</div>
+    {requireEmailOtp && (
+      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, textAlign: 'start', fontSize: 14, lineHeight: 1.45, cursor: 'pointer', marginTop: 12 }}>
+        <input
+          type="checkbox"
+          name="terms-accepted"
+          checked={termsAccepted}
+          onChange={e => setTermsAccepted(e.target.checked)}
+          style={{ width: 18, height: 18, marginTop: 2, accentColor: '#D0FF00', flexShrink: 0 }}
+        />
+        <span>
+          Li e concordo com os{' '}
+          <a href={`${RIT_PORTAL_URL || 'https://painel.treinerit.com.br'}/termos`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--acc-ink, #D0FF00)', textDecoration: 'underline' }}>
+            Termos de Uso
+          </a>{' '}
+          e a{' '}
+          <a href={`${RIT_PORTAL_URL || 'https://painel.treinerit.com.br'}/privacidade`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--acc-ink, #D0FF00)', textDecoration: 'underline' }}>
+            Política de Privacidade (LGPD)
+          </a>
+          , autorizando o tratamento dos meus dados de treino, peso e avaliações físicas.
+        </span>
+      </label>
+    )}
     {err && <div className="small" role="alert" style={errStyle}>{err}</div>}
     <div style={{ height: 12 }} />
     <Button type="submit" variant="primary" disabled={busy}>{t('Create profile')}</Button>
@@ -910,6 +939,7 @@ export function PasswordSheet({ status, close, done }) {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [again, setAgain] = useState('')
+  const [showPw, setShowPw] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const save = async withPasskey => {
@@ -929,6 +959,30 @@ export function PasswordSheet({ status, close, done }) {
     finally { setBusy(false) }
   }
   const remove = () => ui().openSheet(c => <RemovePasswordSheet status={status} close={c} done={() => { close(); done() }} />)
+  const eyeBtn = (
+    <button
+      type="button"
+      onClick={() => setShowPw(s => !s)}
+      style={{
+        position: 'absolute',
+        right: 4,
+        top: '50%',
+        transform: 'translateY(-50%)',
+        background: 'none',
+        border: 'none',
+        cursor: 'pointer',
+        padding: 8,
+        color: showPw ? 'var(--acc)' : 'var(--muted)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center'
+      }}
+      title={showPw ? t('Hide password') : t('Show password')}
+      aria-label={showPw ? t('Hide password') : t('Show password')}
+    >
+      <Icon name={showPw ? 'eyeOff' : 'eye'} size={20} />
+    </button>
+  )
   return <>
     <h3>{status.set ? t('Change password') : t('Set a password')}</h3>
     <div className="muted small" style={{ marginBottom: 14 }}>
@@ -938,14 +992,20 @@ export function PasswordSheet({ status, close, done }) {
       {/* Tells a password manager which account the new password belongs to. */}
       <input type="text" name="username" autoComplete="username" value={status.name} readOnly hidden />
       {status.set && <>
-        <input className="input" type="password" name="current-password" autoComplete="current-password" placeholder={t('Current password')}
-          value={current} onChange={e => setCurrent(e.target.value)} />
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <input className="input" type={showPw ? 'text' : 'password'} name="current-password" autoComplete="current-password" placeholder={t('Current password')}
+            value={current} onChange={e => setCurrent(e.target.value)} style={{ paddingRight: 42, width: '100%' }} />
+          {eyeBtn}
+        </div>
         <div style={{ height: 10 }} />
       </>}
-      <input className="input" type="password" name="new-password" autoComplete="new-password" placeholder={t('New password')}
-        value={next} onChange={e => setNext(e.target.value)} />
+      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        <input className="input" type={showPw ? 'text' : 'password'} name="new-password" autoComplete="new-password" placeholder={t('New password')}
+          value={next} onChange={e => setNext(e.target.value)} style={{ paddingRight: 42, width: '100%' }} />
+        {eyeBtn}
+      </div>
       <div style={{ height: 10 }} />
-      <input className="input" type="password" name="new-password-again" autoComplete="new-password" placeholder={t('Repeat the password')}
+      <input className="input" type={showPw ? 'text' : 'password'} name="new-password-again" autoComplete="new-password" placeholder={t('Repeat the password')}
         value={again} onChange={e => setAgain(e.target.value)} />
       <div className="dim small" style={{ marginTop: 6 }}>{t('At least {0} characters. A few unrelated words make a good one.', MIN_PASSWORD)}</div>
       {err && <div className="small" role="alert" style={errStyle}>{err}</div>}

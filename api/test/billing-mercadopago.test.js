@@ -12,6 +12,7 @@ import {
 } from '../mercadopago.js';
 import { createSaasRoutes } from '../saas-routes.js';
 import { createTenant, getTenant, recordTenantInvoice } from '../tenants.js';
+import { closeSqliteInstance } from '../sqlite.js';
 
 function createMockReqRes({ method = 'GET', url = '/', headers = {}, body = null } = {}) {
   const req = {
@@ -230,6 +231,7 @@ test('SaaS Billing: Checkout PIX monthly & annual, status, webhook and simulatio
       assert.equal(data.ok, true);
     }
   } finally {
+    closeSqliteInstance(tmpDir);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -308,6 +310,7 @@ test('POST /api/saas/auth/setup-admin creates initial superadmin and blocks subs
       assert.equal(db.users.length, 1);
     }
   } finally {
+    closeSqliteInstance(tmpDir);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -416,6 +419,7 @@ test('Etapa 5 setup-admin security: requires valid SETUP_ADMIN_TOKEN and fails c
     else process.env.NODE_ENV = prevNodeEnv;
     if (prevSetupToken === undefined) delete process.env.SETUP_ADMIN_TOKEN;
     else process.env.SETUP_ADMIN_TOKEN = prevSetupToken;
+    closeSqliteInstance(tmpDir);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -597,6 +601,7 @@ test('SaaS Billing security: role check, idempotent simulate/status/webhook repl
     else process.env.MERCADO_PAGO_WEBHOOK_SECRET = prevSecret;
     if (prevDemo === undefined) delete process.env.SAAS_DEMO;
     else process.env.SAAS_DEMO = prevDemo;
+    closeSqliteInstance(tmpDir);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
@@ -735,6 +740,7 @@ test('Etapa 4 fail-closed billing: blocks mock PIX, unsigned webhook without sec
     else process.env.MERCADO_PAGO_WEBHOOK_SECRET = prevSecret;
     if (prevDemo === undefined) delete process.env.SAAS_DEMO;
     else process.env.SAAS_DEMO = prevDemo;
+    closeSqliteInstance(tmpDir);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

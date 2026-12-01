@@ -203,7 +203,8 @@ export async function registerWithPassword(
     otpCode = '',
     deviceId = '',
     requireEmailOtp = false,
-    requirePhone = false
+    requirePhone = false,
+    termsAccepted = false
   }
 ) {
   const cleanCode = String(code || '').trim().toUpperCase()
@@ -215,6 +216,10 @@ export async function registerWithPassword(
   if (deviceId) extra.deviceId = String(deviceId).trim()
   if (requireEmailOtp) extra.requireEmailOtp = true
   if (requirePhone) extra.requirePhone = true
+  if (termsAccepted === true) {
+    extra.termsAccepted = true
+    extra.requireTerms = true
+  }
   return authenticatePasswordRoute(
     rawUrl,
     '/api/register/password',

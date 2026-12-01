@@ -20,7 +20,8 @@ import {
   LoadingState
 } from '../components/ui.jsx';
 import { LineChart, BarRow, StackBar } from '../components/Charts.jsx';
-import { portalApi, toast, fmtBRL, fmtDateBR, getStudentAppUrl, generateTempPassword, getOrRotateIntentKey } from '../lib/api.js';
+import { portalApi, toast, fmtBRL, fmtDateBR, getStudentAppUrl, buildWhatsAppUrl, generateTempPassword, getOrRotateIntentKey } from '../lib/api.js';
+import { isFullSurfaceEnabled } from '../lib/mvp-flags.js';
 
 const BRAND_SWATCHES = [
   '#D0FF00',
@@ -666,35 +667,43 @@ export default function SuperAdminPanel({ activeTab = 'overview', onChangeTab, o
 
           <div className="b2b-kpi-grid">
             <KpiTile
-              label="MRR (Receita Recorrente)"
-              value={fmtBRL(metrics.mrr || 0)}
-              sub={`ARR projetado: ${fmtBRL(metrics.arr || 0)}`}
+              label="MRR Ativo (Em Dia / D+5)"
+              value={fmtBRL(metrics.activeMrr ?? metrics.mrr ?? 0)}
+              sub={`ARR projetado: ${fmtBRL(metrics.arr || 0)} · ${metrics.activeGyms || 0} ativas`}
               icon="creditCard"
               tint="var(--acc)"
               onClick={() => onChangeTab?.('billing')}
             />
             <KpiTile
-              label="Contas Ativas (Acad. + Personal)"
-              value={`${metrics.activeGyms || 0} / ${metrics.totalGyms || 0}`}
-              sub={`${metrics.trialGyms || 0} em Trial · ${metrics.pastDueGyms || 0} atrasadas`}
-              icon="building"
+              label="MRR em Risco (Atraso / Soft-Lock)"
+              value={fmtBRL(metrics.atRiskMrr || 0)}
+              sub={`${metrics.pastDueGyms || 0} conta(s) em risco · ${metrics.softLockedGyms || 0} em soft-lock`}
+              icon="shield"
+              tint={(metrics.atRiskMrr || 0) > 0 ? 'var(--orange)' : 'var(--teal)'}
+              onClick={() => onChangeTab?.('billing')}
+            />
+            <KpiTile
+              label="Conversão Trial → Pago"
+              value={`${metrics.trialConversionPct ?? 0}%`}
+              sub={`${metrics.convertedPaidGyms || 0} pagantes · ${metrics.trialGyms || 0} em trial`}
+              icon="crown"
               tint="var(--indigo)"
               onClick={() => onChangeTab?.('tenants')}
             />
             <KpiTile
-              label="Alunos na Plataforma"
-              value={String(metrics.totalStudents || 0)}
-              sub={`${metrics.activeStudents30d || 0} treinaram nos últimos 30d`}
+              label="Churn 30d"
+              value={`${metrics.churn30dPct ?? 0}%`}
+              sub={`${metrics.churn30dCount || 0} cancelada(s)/suspensa(s) em 30d`}
+              icon="activity"
+              tint={(metrics.churn30dCount || 0) > 0 ? 'var(--red)' : 'var(--green)'}
+            />
+            <KpiTile
+              label="WAU (Ativos em 7 dias)"
+              value={`${metrics.wauTrainers || 0} prof. / ${metrics.wauStudents || 0} al.`}
+              sub={`${metrics.totalStudents || 0} alunos na base · ${metrics.liveTrainingNow || 0} treinando agora`}
               icon="users"
               tint="var(--teal)"
               onClick={() => onChangeTab?.('tenants')}
-            />
-            <KpiTile
-              label="Treinos Registrados"
-              value={String(metrics.totalWorkoutsLogged || 0)}
-              sub={`${metrics.workoutsLast30d || 0} em 30d · ${metrics.liveTrainingNow || 0} treinando agora`}
-              icon="activity"
-              tint="var(--orange)"
             />
           </div>
 
@@ -703,8 +712,8 @@ export default function SuperAdminPanel({ activeTab = 'overview', onChangeTab, o
               <CardHead
                 icon="chartLine"
                 iconTint="var(--acc)"
-                title="Evolução de MRR"
-                subtitle="Crescimento da receita mensal recorrente nos últimos 6 meses"
+                title="Receita Efetiva (Últimos 6 Meses)"
+                subtitle="Somatório real das faturas pagas (saas_invoices) em cada mês"
               />
               <LineChart
                 data={data?.mrrSeries || []}
@@ -719,15 +728,44 @@ export default function SuperAdminPanel({ activeTab = 'overview', onChangeTab, o
               <CardHead
                 icon="crown"
                 iconTint="var(--indigo)"
-                title="Receita por Plano"
-                subtitle="Distribuição da carteira entre os planos de assinatura"
+                title="Funil de Ativação & Receita por Plano"
+                subtitle="Adoção real das unidades na plataforma e distribuição por plano"
                 action={
                   <Button variant="ghost" size="sm" onClick={() => onChangeTab?.('billing')}>
                     Ver Planos
                   </Button>
                 }
               />
-              <div style={{ marginBottom: 18 }}>
+              {(() => {
+                const funnel = data?.activationFunnel || {};
+                const totalF = Math.max(1, Number(funnel.totalGyms || metrics.totalGyms || 0));
+                return (
+                  <div style={{ marginBottom: 18 }}>
+                    <BarRow
+                      label="≥ 1 aluno cadastrado"
+                      value={funnel.withStudentCount || 0}
+                      max={totalF}
+                      rightText={`${funnel.withStudentPct ?? 0}% (${funnel.withStudentCount || 0}/${funnel.totalGyms || 0})`}
+                      color="#3b82f6"
+                    />
+                    <BarRow
+                      label="≥ 1 ficha prescrita"
+                      value={funnel.withRoutineCount || 0}
+                      max={totalF}
+                      rightText={`${funnel.withRoutinePct ?? 0}% (${funnel.withRoutineCount || 0}/${funnel.totalGyms || 0})`}
+                      color="#a855f7"
+                    />
+                    <BarRow
+                      label="≥ 1 treino concluído em 7d"
+                      value={funnel.withWorkout7dCount || 0}
+                      max={totalF}
+                      rightText={`${funnel.withWorkout7dPct ?? 0}% (${funnel.withWorkout7dCount || 0}/${funnel.totalGyms || 0})`}
+                      color="#D0FF00"
+                    />
+                  </div>
+                );
+              })()}
+              <div style={{ marginBottom: 14 }}>
                 <StackBar
                   segments={planBreakdown.map((p, idx) => ({
                     label: `${p.name} (${p.count})`,
@@ -750,6 +788,73 @@ export default function SuperAdminPanel({ activeTab = 'overview', onChangeTab, o
                 ))}
               </div>
             </div>
+          </div>
+
+          <div className="card" style={{ borderColor: (data?.expiringTrials?.length || 0) > 0 ? 'var(--orange)' : undefined }}>
+            <CardHead
+              icon="clock"
+              iconTint="var(--orange)"
+              title={`Trials vencendo em ≤ 4 dias (${data?.expiringTrials?.length || 0})`}
+              subtitle="Contas em período de teste próximas do vencimento — acione via WhatsApp com 1 clique"
+            />
+            {(!data?.expiringTrials || data.expiringTrials.length === 0) ? (
+              <div className="muted" style={{ fontSize: 14, padding: '6px 0' }}>
+                Nenhum trial vencendo nos próximos 4 dias.
+              </div>
+            ) : (
+              <div className="b2b-table-wrap b2b-table-wrap-stack" style={{ border: 'none' }}>
+                <table className="b2b-table b2b-table-stack">
+                  <thead>
+                    <tr>
+                      <th>Cliente</th>
+                      <th>Plano</th>
+                      <th>Vencimento</th>
+                      <th>Alunos</th>
+                      <th style={{ textAlign: 'right' }}>Ação 1-Clique</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.expiringTrials.map(tr => {
+                      const waMsg = `Olá${tr.ownerName ? `, ${tr.ownerName.split(' ')[0]}` : ''}! Aqui é da equipe Rit. O período de teste da *${tr.name}* ${tr.daysLeft <= 0 ? 'venceu hoje' : `vence em ${tr.daysLeft} dia(s)`}. Posso te ajudar a ativar seu plano?`;
+                      const waUrl = tr.phone ? buildWhatsAppUrl(tr.phone, waMsg) : null;
+                      return (
+                        <tr key={tr.id}>
+                          <td className="b2b-td-main">
+                            <div style={{ fontWeight: 700, fontSize: 15 }}>{tr.name}</div>
+                            <div className="muted" style={{ fontSize: 14 }}>{tr.ownerName || tr.id}</div>
+                          </td>
+                          <td data-label="Plano">{tr.planName || '—'}</td>
+                          <td data-label="Vencimento">
+                            <StatusPill tone={tr.daysLeft <= 1 ? 'bad' : 'warn'}>
+                              {tr.daysLeft <= 0 ? 'Vencido / Hoje' : `${tr.daysLeft}d (${fmtDateBR(tr.trialEndsAt)})`}
+                            </StatusPill>
+                          </td>
+                          <td data-label="Alunos" className="num">{tr.studentCount || 0}</td>
+                          <td className="b2b-td-actions">
+                            <div className="b2b-row-actions">
+                              {waUrl ? (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="btn primary sm"
+                                  style={{ textDecoration: 'none', fontSize: 14 }}
+                                >
+                                  <Icon name="chat" size={15} />
+                                  <span>WhatsApp</span>
+                                </a>
+                              ) : (
+                                <span className="muted" style={{ fontSize: 14 }}>Sem telefone</span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           <div className="card">
@@ -1168,7 +1273,7 @@ export default function SuperAdminPanel({ activeTab = 'overview', onChangeTab, o
                         ['whiteLabel', 'App Personalizado com Marca Própria'],
                         ['whatsappAlerts', 'Alertas Anti-Evasão via WhatsApp'],
                         ['customExercises', 'Catálogo 5.632 Exercícios + Modelos'],
-                        ['aiCoach', 'Rit AI Coach Integrado'],
+                        ...(isFullSurfaceEnabled() ? [['aiCoach', 'Rit AI Coach Integrado']] : []),
                         ['multiUnit', 'Operação Multi-Unidade / Franquias']
                       ].map(([k, lbl]) => (
                         <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, opacity: feats[k] ? 1 : 0.45 }}>
@@ -1953,7 +2058,7 @@ export default function SuperAdminPanel({ activeTab = 'overview', onChangeTab, o
                 ['whiteLabel', 'App Personalizado com Marca e Cores da Academia'],
                 ['whatsappAlerts', 'Central Anti-Evasão com Alerta WhatsApp'],
                 ['customExercises', 'Catálogo 5.632 Exercícios & Biblioteca de Modelos'],
-                ['aiCoach', 'Rit AI Coach para Alunos'],
+                ...(isFullSurfaceEnabled() ? [['aiCoach', 'Rit AI Coach para Alunos']] : []),
                 ['multiUnit', 'Suporte a Múltiplas Unidades / Rede']
               ].map(([key, label]) => (
                 <Row key={key} title={label}>

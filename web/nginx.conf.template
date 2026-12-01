@@ -38,13 +38,13 @@ server {
     absolute_redirect off;
 
     # Sent on every response below. NOTE: an `add_header` inside a location replaces the whole
-    # inherited set rather than adding to it, so the two locations further down that set their
+    # inherited set rather than adding to it, so the locations further down that set their
     # own Cache-Control have to repeat these. The Content-Security-Policy is CONTENT_SECURITY_POLICY
     # (default in web/Dockerfile): scripts only from this origin plus the one inline script in
     # index.html, by its hash, so an injected <script> or handler does not run, and frames only from
     # youtube-nocookie.com (an exercise's video, after a tap). Referrer-Policy stays same-origin: the
-    # player asks for the origin as its referrer itself (YouTubeVideo.jsx). TLS and HSTS stay
-    # the reverse proxy's job (see SECURITY.md).
+    # player asks for the origin as its referrer itself (YouTubeVideo.jsx).
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "same-origin" always;
@@ -89,6 +89,11 @@ server {
         # CF_CONNECTING_IP=$http_cf_connecting_ip to let the real one through — correct only when
         # Cloudflare is genuinely in front, because that is what overwrites a client-supplied one.
         proxy_set_header CF-Connecting-IP "${CF_CONNECTING_IP}";
+        # Strip upstream security headers emitted by api/server.js so nginx emits a single
+        # canonical set from the server block without duplicate/conflicting values.
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Referrer-Policy;
         # A Coach call waits on a model, not on a database: the admin's connection test and a
         # manual review can both take minutes on a slow endpoint. nginx's 60 s default answered
         # 504 here while the API was still working on it, which told the admin the wrong thing.
@@ -123,6 +128,9 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $proxy_proto;
         proxy_set_header CF-Connecting-IP "${CF_CONNECTING_IP}";
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Referrer-Policy;
     }
 
     # The app routes behind the hash (/#/plan, /#/history …), so a path is never a screen, and the
@@ -156,6 +164,7 @@ server {
     location ~* /assets/[^/]+-[A-Za-z0-9_-]+\.(js|css)$ {
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;
@@ -169,6 +178,7 @@ server {
         # looked for the file under the prefix on disk. Same identity-when-empty rewrite here.
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "no-cache, must-revalidate";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;
@@ -185,6 +195,7 @@ server {
     location ^~ ${BASE_PATH}/exercise-media/ {
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cross-Origin-Resource-Policy "same-origin" always;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;
@@ -194,6 +205,7 @@ server {
             rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
             add_header Cache-Control "public, max-age=2592000, immutable";
             add_header Cross-Origin-Resource-Policy "same-origin" always;
+            add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
             add_header X-Frame-Options "DENY" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "same-origin" always;
@@ -210,6 +222,7 @@ server {
         # looked for the file under the prefix on disk. Same identity-when-empty rewrite here.
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "public, max-age=2592000, immutable";
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;

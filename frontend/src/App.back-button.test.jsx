@@ -33,6 +33,7 @@ const appear = async find => {
 }
 
 beforeEach(async () => {
+  vi.stubEnv('VITE_FULL_SURFACE', '1')
   originalS = useStore.getState().S
   useStore.setState({ S: { ...JSON.parse(JSON.stringify(DEF)), lang: 'en', langAuto: false } })
   localStorage.setItem('gym_guest', '1')
@@ -44,6 +45,7 @@ beforeEach(async () => {
   await appear('#app .hdr button[aria-label="History"]')   // Stats loads on demand too
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   act(() => root.unmount())
   host.remove()
   useStore.setState({ S: originalS })

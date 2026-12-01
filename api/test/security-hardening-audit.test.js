@@ -106,7 +106,7 @@ test('multi-tenant isolation on /api/admin/*, PUT /api/data review preservation,
   const superToken = setupRes.body.token;
   const superHeaders = { Authorization: `Bearer ${superToken}` };
 
-  // 2. LGPD terms rejection when termsAccepted: false on POST /api/saas/auth/register
+  // 2. LGPD terms rejection when termsAccepted: false or missing on POST /api/saas/auth/register
   const noTermsRes = await apiReq('POST', '/api/saas/auth/register', {
     body: {
       gymName: 'Academia Sem Termos',
@@ -117,8 +117,20 @@ test('multi-tenant isolation on /api/admin/*, PUT /api/data review preservation,
     }
   });
   assert.equal(noTermsRes.status, 400);
+  assert.equal(noTermsRes.body.code, 'terms-acceptance-required');
 
-  // 3. Register Tenant A and Tenant B with explicit LGPD acceptance
+  const missingTermsRes = await apiReq('POST', '/api/saas/auth/register', {
+    body: {
+      gymName: 'Academia Sem Campo Termos',
+      ownerName: 'Sem Campo Termos',
+      email: 'missingterms@example.test',
+      password: 'GymPassword!2026'
+    }
+  });
+  assert.equal(missingTermsRes.status, 400);
+  assert.equal(missingTermsRes.body.code, 'terms-acceptance-required');
+
+  // 3. Register Tenant A and Tenant B with explicit LGPD acceptance (server records termsAcceptedAt & termsVersion)
   const acceptedAt = '2026-11-24T12:00:00.000Z';
   const regA = await apiReq('POST', '/api/saas/auth/register', {
     body: {
@@ -135,7 +147,10 @@ test('multi-tenant isolation on /api/admin/*, PUT /api/data review preservation,
   const tokenA = regA.body.token;
   const tenantA = regA.body.tenant.id;
   const userA = regA.body.user;
-  assert.equal(loadCoreDbFromSqlite(dataDir).users.find(u => u.id === userA.id)?.termsAcceptedAt, acceptedAt);
+  const savedUserA = loadCoreDbFromSqlite(dataDir).users.find(u => u.id === userA.id);
+  assert.ok(savedUserA?.termsAcceptedAt && Number.isFinite(Date.parse(savedUserA.termsAcceptedAt)));
+  assert.notEqual(savedUserA.termsAcceptedAt, acceptedAt, 'termsAcceptedAt deve usar horário do servidor');
+  assert.equal(savedUserA?.termsVersion, '2026-11-v2');
 
   const regB = await apiReq('POST', '/api/saas/auth/register', {
     body: {

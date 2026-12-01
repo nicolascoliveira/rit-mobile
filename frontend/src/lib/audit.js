@@ -63,6 +63,7 @@ const LABELS = {
   'auth.proof.fail': 'Confirming a change failed',
   // The password throttle paused an address; `msg` says for what (password, signup).
   'auth.throttled': 'Too many failed attempts from one address',
+  'auth.me.blocked': 'Blocked from student app session',
   'admin.user.disable': 'Disabled an account',
   'admin.user.enable': 'Re-enabled an account',
   'admin.user.delete': 'Deleted an account',
@@ -119,7 +120,8 @@ const REASONS = {
   // Password reset & tenant onboarding / status checks added for RIT B2B.
   'otp-invalid': 'wrong or expired verification code',
   'superadmin-reset-blocked': 'superadmin accounts cannot be reset by e-mail',
-  'tenant-suspended': 'the gym subscription is currently suspended'
+  'tenant-suspended': 'the gym subscription is currently suspended',
+  'staff-account-blocked': 'staff and gym manager accounts must sign in via the B2B portal'
 }
 export const auditReason = msg => REASONS[msg] || (msg ? String(msg) : '')
 

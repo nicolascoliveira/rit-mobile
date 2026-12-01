@@ -609,7 +609,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           planId: 'pro',
           saasRole: 'superadmin',
           status: 'active',
-          maxStudentsOverride: 999999
+          maxStudentsOverride: 999999,
+          termsAccepted: true
         }
       });
       assert.equal(gymSignup.status, 201);
@@ -642,7 +643,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           gymName: 'Consultoria Bia',
           ownerName: 'Beatriz Costa',
           email: 'bia@personal.fit',
-          password: 'BiaStrong#2026'
+          password: 'BiaStrong#2026',
+          termsAccepted: true
         }
       });
       assert.equal(personalSignup.status, 201);
@@ -664,7 +666,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           gymName: 'Gym Fraca',
           ownerName: 'Joao Pedro',
           email: 'fraca@gym.fit',
-          password: '12345'
+          password: '12345',
+          termsAccepted: true
         }
       });
       assert.equal(weakPw.status, 400);
@@ -677,7 +680,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           ownerName: 'Joao Pedro',
           email: 'plano@gym.fit',
           password: 'StrongPassword#2026',
-          planId: 'plano-inexistente'
+          planId: 'plano-inexistente',
+          termsAccepted: true
         }
       });
       assert.equal(badPlan.status, 400);
@@ -690,7 +694,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           gymName: 'Admin Fake',
           ownerName: 'Joao Pedro',
           email: 'slug@gym.fit',
-          password: 'StrongPassword#2026'
+          password: 'StrongPassword#2026',
+          termsAccepted: true
         }
       });
       assert.equal(reservedSlug.status, 400);
@@ -703,7 +708,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           gymName: 'Academia Duplo',
           ownerName: 'Marcos Silva',
           email: 'duplo@gym.fit',
-          password: 'StrongPassword#2026'
+          password: 'StrongPassword#2026',
+          termsAccepted: true
         }
       });
       assert.equal(first.status, 201);
@@ -717,7 +723,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           gymName: 'Academia Duplo',
           ownerName: 'Marcos Silva',
           email: 'duplo@gym.fit',
-          password: 'StrongPassword#2026'
+          password: 'StrongPassword#2026',
+          termsAccepted: true
         }
       });
       assert.equal(replay.status, 201);
@@ -731,7 +738,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
           gymName: 'Academia Outro Nome',
           ownerName: 'Marcos Silva',
           email: 'DUPLO@gym.fit',
-          password: 'StrongPassword#2026'
+          password: 'StrongPassword#2026',
+          termsAccepted: true
         }
       });
       assert.equal(dupEmail.status, 409);
@@ -746,7 +754,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
             gymName: 'Race Gym',
             ownerName: 'Ana Paula',
             email: 'race@gym.fit',
-            password: 'RacePassword#2026'
+            password: 'RacePassword#2026',
+            termsAccepted: true
           }
         }),
         env.req('POST', '/api/saas/auth/register', {
@@ -757,7 +766,8 @@ describe('F1 — Setup Inicial da Plataforma e Autenticação B2B (/api/saas/aut
             gymName: 'Race Gym',
             ownerName: 'Ana Paula',
             email: 'race@gym.fit',
-            password: 'RacePassword#2026'
+            password: 'RacePassword#2026',
+            termsAccepted: true
           }
         })
       ]);

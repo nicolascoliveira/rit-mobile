@@ -54,10 +54,11 @@ describe('no theme code in the main bundle', () => {
 describe('fetched only while a theme shows', () => {
   let host, root
   beforeEach(() => {
+    process.env.VITE_FULL_SURFACE = '1'
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date(2026, 9, 25, 12))
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
   })
-  afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); delete document.documentElement.dataset.season; st.tour = false })
+  afterEach(() => { delete process.env.VITE_FULL_SURFACE; act(() => root.unmount()); host.remove(); vi.useRealTimers(); delete document.documentElement.dataset.season; st.tour = false })
 
   it('switched off in season: nothing rendered, nothing loaded, no data-season', async () => {
     st.S = { seasonal: { halloween: 'off' } }
