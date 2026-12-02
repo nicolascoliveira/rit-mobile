@@ -213,10 +213,24 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
     let step = useStartTls ? -2 : 0;
     let buf = '';
     let authMechs = '';
-    const sendLine = line => activeSocket?.write(line + '\r\n');
-    const fromAddr = (/<([^>]+)>/.exec(from)?.[1] || from || user).trim();
+    const sendLine = line => activeSocket?.write(String(line || '').replace(/[\r\n]+/g, ' ') + '\r\n');
+    const cleanHeaderName = v => String(v || '').replace(/[\r\n\x00-\x1f\x7f<>\\"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Rit';
+    const cleanAddr = v => {
+      const s = String(v || '').replace(/[\r\n\x00-\x1f\x7f<>]/g, '').trim();
+      return s && s.length <= 254 && !/\s/.test(s) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? s : '';
+    };
+    const rawFrom = String(from || '').replace(/[\r\n\x00-\x1f\x7f]/g, ' ').trim();
+    const angleMatch = /<([^<>]+)>\s*$/.exec(rawFrom);
+    const fromAddr = cleanAddr(angleMatch ? angleMatch[1] : rawFrom) || cleanAddr(user);
+    const fromHeader = angleMatch && fromAddr
+      ? `${cleanHeaderName(rawFrom.slice(0, angleMatch.index))} <${fromAddr}>`
+      : (fromAddr ? `Rit <${fromAddr}>` : '');
     const fromDomain = (fromAddr.split('@')[1] || 'treinerit.com.br').replace(/[^a-zA-Z0-9.-]/g, '') || 'treinerit.com.br';
-    const toAddr = String(to).trim();
+    const toAddr = cleanAddr(to);
+    if (!fromAddr || !toAddr) {
+      finish({ ok: false, provider: 'smtp', error: 'Endereço de remetente ou destinatário SMTP inválido' });
+      return;
+    }
     const dotStuff = s => String(s || '').replace(/\r?\n/g, '\r\n').replace(/(^|\r\n)\./g, '$1..');
 
     const handleError = err => {
@@ -297,7 +311,7 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
           const boundary = 'rit_mime_' + crypto.randomBytes(8).toString('hex');
           const msgId = `<${crypto.randomBytes(12).toString('hex')}@${fromDomain}>`;
           const msg = [
-            `From: ${from || user}`,
+            `From: ${fromHeader}`,
             `To: <${toAddr}>`,
             `Date: ${new Date().toUTCString()}`,
             `Message-ID: ${msgId}`,
@@ -361,7 +375,11 @@ export async function sendTransactionalEmail({
   const htmlBody = String(html || '').trim()
     || `<!DOCTYPE html><html lang="pt-BR"><body style="font-family:sans-serif;white-space:pre-wrap;">${escapeHtml(textBody)}</body></html>`;
 
-  const sender = String(senderName || 'Rit').trim() || 'Rit';
+  const sender = String(senderName || 'Rit')
+    .replace(/[\r\n\x00-\x1f\x7f<>\\"]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80) || 'Rit';
   const resendKey = String(env?.RESEND_API_KEY || '').trim();
   const fromAddress = String(env?.EMAIL_FROM || env?.SMTP_FROM || `${sender} <noreply@treinerit.com.br>`).trim();
 

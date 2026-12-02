@@ -121,7 +121,8 @@ const REASONS = {
   'otp-invalid': 'wrong or expired verification code',
   'superadmin-reset-blocked': 'superadmin accounts cannot be reset by e-mail',
   'tenant-suspended': 'the gym subscription is currently suspended',
-  'staff-account-blocked': 'staff and gym manager accounts must sign in via the B2B portal'
+  'staff-account-blocked': 'staff and gym manager accounts must sign in via the B2B portal',
+  'coach-superadmin-required': 'global AI Coach administration requires a platform superadmin'
 }
 export const auditReason = msg => REASONS[msg] || (msg ? String(msg) : '')
 

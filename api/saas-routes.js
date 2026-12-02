@@ -890,6 +890,7 @@ export function createSaasRoutes({
   removeAccount = null,
   sendPush = null,
   onUserDisabled = null,
+  onPasswordChanged = null,
   auditReader = null,
   sendPushFn = null,
   passwordAttempt = null,
@@ -913,6 +914,20 @@ export function createSaasRoutes({
   const manualWaBurst = createWindow({ max: 30, windowMs: 10 * 60_000 });
   const churnBatchBurst = createWindow({ max: 5, windowMs: 10 * 60_000 });
   const manualWaTestBurst = createWindow({ max: 10, windowMs: 10 * 60_000 });
+  const studentImportBurst = createWindow({ max: 3, windowMs: 10 * 60_000 });
+  const b2bCoachSuggestBurst = createWindow({ max: 20, windowMs: 60 * 60_000 });
+  const resolveTrustedBillingOrigin = req => {
+    const envOrigin = String(process.env.ORIGIN || '').trim().replace(/\/+$/, '');
+    if (envOrigin && /^https?:\/\/[^/\s]+$/i.test(envOrigin)) return envOrigin;
+    if (process.env.NODE_ENV !== 'production') {
+      const rawHost = String(req?.headers?.host || '').trim();
+      if (/^(localhost|127\.0\.0\.1|\[::1\]|([a-z0-9-]+\.)?treinerit\.com\.br)(:\d{1,5})?$/i.test(rawHost)) {
+        const proto = /^(localhost|127\.0\.0\.1|\[::1\])/i.test(rawHost) ? 'http' : 'https';
+        return `${proto}://${rawHost}`;
+      }
+    }
+    return 'https://app.treinerit.com.br';
+  };
   const shouldEchoDevOtp = () => (
     process.env.NODE_ENV !== 'production' &&
     !process.env.MERCADO_PAGO_ACCESS_TOKEN &&
@@ -1148,7 +1163,12 @@ export function createSaasRoutes({
       } else {
         let toStore = captured.payload;
         if (toStore && typeof toStore === 'object' && !Array.isArray(toStore)) {
-          const { token: _omitToken, initialPassword: _omitPw, ...restPayload } = toStore;
+          const {
+            token: _omitToken,
+            initialPassword: _omitPw,
+            initialOwnerPassword: _omitOwnerPw,
+            ...restPayload
+          } = toStore;
           toStore = restPayload;
         }
         completeApiIdempotencySqlite(dataDir, scopeKey, captured.statusCode, toStore);
@@ -2033,6 +2053,7 @@ export function createSaasRoutes({
         delete user.pwReset;
         user.sv = (Number(user.sv) || 0) + 1;
         user.emailVerified = true;
+        if (typeof onPasswordChanged === 'function') onPasswordChanged(user);
         if (hasSqliteDir) upsertUserSqlite(dataDir, user, null);
         saveDb();
         return { ok: true };
@@ -2605,6 +2626,7 @@ export function createSaasRoutes({
             found.pw = { h, set: nowIso };
             found.sv = (found.sv || 0) + 1;
             if (ownerName) found.name = String(ownerName).trim();
+            if (typeof onPasswordChanged === 'function') onPasswordChanged(found);
             if (hasSqliteDir) upsertUserSqlite(dataDir, found, null);
           }
           saveDb();
@@ -2839,10 +2861,8 @@ export function createSaasRoutes({
       const configured = isMercadoPagoConfigured();
       const token = (process.env.MERCADO_PAGO_ACCESS_TOKEN || '').trim();
       const maskedToken = configured ? `APP_USR-...${token.slice(-6)}` : null;
-      const reqHost = req.headers.host || 'localhost';
-      const defaultProtocol = reqHost.includes('localhost') ? 'http' : 'https';
-      const origin = process.env.ORIGIN || `${defaultProtocol}://${reqHost}`;
-      const webhookUrl = `${origin.replace(/\/+$/, '')}/api/saas/billing/webhook`;
+      const origin = resolveTrustedBillingOrigin(req);
+      const webhookUrl = `${origin}/api/saas/billing/webhook`;
 
       json(res, 200, {
         ok: true,
@@ -3051,11 +3071,9 @@ export function createSaasRoutes({
             const invId = reservation.invoice.id;
             const externalReference = `rit:${tenant.id}:${invId}:${cycle}:${plan.id}`;
 
-            // Determina a URL de retorno para webhook do Mercado Pago
-            const reqHost = req.headers.host || 'localhost';
-            const defaultProtocol = reqHost.includes('localhost') ? 'http' : 'https';
-            const origin = process.env.ORIGIN || `${defaultProtocol}://${reqHost}`;
-            const notificationUrl = `${origin.replace(/\/+$/, '')}/api/saas/billing/webhook`;
+            // Determina a URL de retorno para webhook do Mercado Pago (sem confiar em Host arbitrário)
+            const origin = resolveTrustedBillingOrigin(req);
+            const notificationUrl = `${origin}/api/saas/billing/webhook`;
 
             let pixResult;
             try {
@@ -3168,12 +3186,13 @@ export function createSaasRoutes({
             const subRefId = 'sub_' + crypto.randomBytes(6).toString('hex');
             const externalReference = `rit:${tenant.id}:${subRefId}:${cycle}:${plan.id}`;
 
-            const reqHost = req.headers.host || 'localhost';
-            const defaultProtocol = reqHost.includes('localhost') ? 'http' : 'https';
-            const origin = process.env.ORIGIN || `${defaultProtocol}://${reqHost}`;
-            const portalOrigin = (process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || origin).replace(/\/+$/, '');
+            const origin = resolveTrustedBillingOrigin(req);
+            const envPortal = String(process.env.PORTAL_URL || process.env.VITE_PORTAL_URL || '').trim().replace(/\/+$/, '');
+            const portalOrigin = (envPortal && /^https?:\/\/[^/\s]+$/i.test(envPortal))
+              ? envPortal
+              : (process.env.NODE_ENV === 'production' ? 'https://painel.treinerit.com.br' : origin);
             const backUrl = `${portalOrigin}/painel/billing?subscription=return`;
-            const notificationUrl = `${origin.replace(/\/+$/, '')}/api/saas/billing/webhook`;
+            const notificationUrl = `${origin}/api/saas/billing/webhook`;
 
             let subRes;
             try {
@@ -4349,6 +4368,7 @@ export function createSaasRoutes({
         fresh.pw = { h, set: new Date().toISOString() };
         delete fresh.pwReset;
         fresh.sv = (fresh.sv || 0) + 1;
+        if (typeof onPasswordChanged === 'function') onPasswordChanged(fresh);
         if (hasSqliteDir) upsertUserSqlite(dataDir, fresh, null);
         saveDb();
         return { ok: true };
@@ -4571,6 +4591,7 @@ export function createSaasRoutes({
           if (hashedPw) {
             target.pw = { h: hashedPw, set: new Date().toISOString() };
             target.sv = (target.sv || 0) + 1;
+            if (typeof onPasswordChanged === 'function') onPasswordChanged(target);
           }
 
           try {
@@ -5028,21 +5049,7 @@ export function createSaasRoutes({
 
       if (purpose === 'reset') {
         const user = db.users.find(u => u && u.email === email) || null;
-        if (!user) {
-          return json(res, 404, { error: 'Nenhuma conta encontrada com este endereço de e-mail.', code: 'email-not-found' });
-        }
-        if (user.disabled) {
-          return json(res, 403, { error: 'Esta conta foi desativada.', code: 'disabled' });
-        }
-        if (isSuperAdmin(user)) {
-          return json(res, 403, {
-            error: 'Contas de Super Administrador exigem redefinição via console seguro do servidor.',
-            code: 'superadmin-reset-blocked'
-          });
-        }
-        const userTenant = user.tenantId || 'default';
-        const tenant = userTenant !== 'default' ? getTenant(dataDir, userTenant) : null;
-        const cleanedPhone = cleanWhatsAppPhone(user.phone || '');
+        const cleanedPhone = user ? cleanWhatsAppPhone(user.phone || '') : '';
         const quota = checkOtpSendQuotaSqlite(dataDir, { email, phone: cleanedPhone, purpose: 'reset' });
         if (!quota.ok) {
           return json(
@@ -5052,6 +5059,28 @@ export function createSaasRoutes({
             { 'Retry-After': String(quota.retryAfterSec) }
           );
         }
+        // Resposta uniforme para contas inexistentes, desativadas ou superadmin (anti-enumeração de e-mail/status/telefone)
+        if (!user || user.disabled || isSuperAdmin(user)) {
+          audit(req, 'auth.verification.reset.ignored', {
+            ok: false,
+            msg: !user ? 'unknown-email' : user.disabled ? 'disabled' : 'superadmin-reset-blocked'
+          });
+          return json(res, 200, {
+            ok: true,
+            verificationRequired: true,
+            purpose: 'reset',
+            challengeId: crypto.randomBytes(16).toString('base64url'),
+            expiresInSec: Math.round(OTP_TTL_MS / 1000),
+            primaryChannel: 'email',
+            channelsSent: ['email'],
+            maskedEmail: maskEmailAddress(email),
+            maskedPhone: null,
+            hasPhone: false,
+            emailConfigured: isEmailDeliveryConfigured()
+          });
+        }
+        const userTenant = user.tenantId || 'default';
+        const tenant = userTenant !== 'default' ? getTenant(dataDir, userTenant) : null;
         const challengeId = crypto.randomBytes(16).toString('base64url');
         const otpCode = generateOtpCode();
         const codeHash = hashOtpCode(otpCode, secretKey, challengeId);
@@ -5092,11 +5121,11 @@ export function createSaasRoutes({
           purpose: 'reset',
           challengeId,
           expiresInSec: Math.round(OTP_TTL_MS / 1000),
-          primaryChannel: delivery.primaryChannel,
+          primaryChannel: delivery.primaryChannel === 'whatsapp' ? 'email' : delivery.primaryChannel,
           channelsSent: delivery.channelsSent,
           maskedEmail: delivery.maskedEmail,
-          maskedPhone: delivery.maskedPhone,
-          hasPhone: delivery.hasPhone,
+          maskedPhone: null,
+          hasPhone: false,
           emailConfigured: delivery.emailConfigured,
           ...(shouldEchoDevOtp() ? { devOtpCode: otpCode } : {})
         });
@@ -5222,7 +5251,13 @@ export function createSaasRoutes({
       let existingChallenge = null;
       if (body?.challengeId) {
         const row = getAuthVerificationSqlite(dataDir, body.challengeId);
-        if (row && row.purpose === 'login' && row.email === email && row.expiresAt > Date.now()) {
+        if (
+          row &&
+          row.purpose === 'login' &&
+          row.email === email &&
+          row.expiresAt > Date.now() &&
+          row.attempts < MAX_OTP_ATTEMPTS
+        ) {
           existingChallenge = row;
         }
       }
@@ -5262,7 +5297,8 @@ export function createSaasRoutes({
           { 'Retry-After': String(quota.retryAfterSec) }
         );
       }
-      const challengeId = existingChallenge?.id || crypto.randomBytes(16).toString('base64url');
+      // Sempre gerar um novo challengeId para contabilizar cada reenvio na cota SQLite e invalidar o desafio anterior
+      const challengeId = crypto.randomBytes(16).toString('base64url');
       const otpCode = generateOtpCode();
       const codeHash = hashOtpCode(otpCode, secretKey, challengeId);
 
@@ -5317,16 +5353,16 @@ export function createSaasRoutes({
         .split(',')
         .map(s => s.trim())
         .filter(Boolean);
-      const fingerprints = envPrints.length > 0
-        ? envPrints
-        : ['FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C'];
+      if (envPrints.length === 0) {
+        return json(res, 200, []);
+      }
       json(res, 200, [
         {
           relation: ['delegate_permission/common.handle_all_urls'],
           target: {
             namespace: 'android_app',
             package_name: 'br.com.treinerit.app',
-            sha256_cert_fingerprints: fingerprints
+            sha256_cert_fingerprints: envPrints
           }
         }
       ]);
@@ -5781,6 +5817,15 @@ export function createSaasRoutes({
     'POST /api/gym/students/import': async (req, res) => {
       const ctx = requireGymContext(req, res);
       if (!ctx) return;
+      const wait = studentImportBurst.take(`import:${ctx.tenantId}`);
+      if (wait) {
+        return json(
+          res,
+          429,
+          { error: 'Limite temporário de importações em lote atingido. Aguarde alguns minutos.', code: 'rate-limited', retryAfter: wait },
+          { 'Retry-After': String(wait) }
+        );
+      }
       const body = await readBody(req).catch(() => ({}));
       const inputRows = Array.isArray(body?.rows) && body.rows.length
         ? body.rows
@@ -5810,12 +5855,21 @@ export function createSaasRoutes({
         starterTemplate = templates.find(t => t.id === String(body.initialTemplateId).trim()) || null;
       }
 
+      // Valida capacidade do plano ANTES de executar scrypt para evitar exaustão global da fila de hashing
+      const preTenant = getTenant(dataDir, ctx.tenantId) || ctx.tenant;
+      const preLimit = preTenant?.limits?.maxStudents || 99999;
+      const preActiveCount = db.users.filter(
+        u => u.tenantId === ctx.tenantId && isStudentAccount(u) && !u.disabled
+      ).length;
+      const maxToHash = Math.max(0, preLimit - preActiveCount);
       const rowHashes = new Array(inputRows.length).fill(null);
-      for (let idx = 0; idx < inputRows.length; idx++) {
+      let hashedCount = 0;
+      for (let idx = 0; idx < inputRows.length && hashedCount < maxToHash; idx++) {
         const raw = inputRows[idx] || {};
         const name = String(raw.name || raw.nome || '').trim().slice(0, 60);
         if (name.length >= 2) {
           rowHashes[idx] = await hashPassword(generateTempPassword());
+          hashedCount += 1;
         }
       }
       const nowIso = new Date().toISOString();
@@ -5992,6 +6046,21 @@ export function createSaasRoutes({
     'POST /api/gym/coach/suggest': async (req, res) => {
       const ctx = requireGymContext(req, res);
       if (!ctx) return;
+      if (ctx.tenant && ctx.tenant.limits?.features?.aiCoach === false && !ctx.superUser) {
+        return json(res, 403, {
+          error: 'O plano atual da academia não inclui o Copiloto IA de prescrição.',
+          code: 'ai-coach-disabled'
+        });
+      }
+      const wait = b2bCoachSuggestBurst.take(`coach-b2b:${ctx.tenantId}`);
+      if (wait) {
+        return json(
+          res,
+          429,
+          { error: 'Limite de gerações do Copiloto IA atingido temporariamente. Tente novamente mais tarde.', code: 'rate-limited', retryAfter: wait },
+          { 'Retry-After': String(wait) }
+        );
+      }
       const body = await readBody(req).catch(() => ({}));
       const studentId = String(body?.studentId || '').trim();
 
@@ -6311,6 +6380,31 @@ export function createSaasRoutes({
       const clean = cleanWhatsAppPhone(targetPhone);
       if (!clean) {
         return json(res, 400, { error: 'Número de WhatsApp inválido (ex: 11999998888)' });
+      }
+
+      const matchedTenantUser = db.users.find(
+        u => u && (u.tenantId || 'default') === ctx.tenantId && !u.disabled && cleanWhatsAppPhone(u.phone || '') === clean
+      );
+      const allowedOwnPhones = [
+        cleanWhatsAppPhone(ctx.user?.phone || ''),
+        cleanWhatsAppPhone(ctx.tenant?.phone || ''),
+        cleanWhatsAppPhone(ctx.tenant?.branding?.contactPhone || ''),
+        cleanWhatsAppPhone(ctx.tenant?.settings?.contactPhone || '')
+      ].filter(Boolean);
+      const isAllowedRecipient = Boolean(matchedTenantUser) || allowedOwnPhones.includes(clean);
+      if (!isAllowedRecipient && !ctx.superUser) {
+        audit(req, 'gym.whatsapp.test.denied', { ok: false, user: ctx.user, tenantId: ctx.tenantId, msg: clean });
+        return json(res, 403, {
+          error: 'O disparo de teste só é permitido para telefones cadastrados da academia, equipe ou alunos.',
+          code: 'recipient-not-enrolled'
+        });
+      }
+
+      if (isTrialUsingCentralWhatsapp(ctx.tenant) && !ctx.superUser) {
+        return json(res, 403, {
+          error: 'Contas em período de teste precisam conectar seu próprio WhatsApp ou ativar a assinatura para disparos de teste.',
+          code: 'trial-whatsapp-restricted'
+        });
       }
 
       const tenantName = ctx.tenant?.name || 'Sua Academia';

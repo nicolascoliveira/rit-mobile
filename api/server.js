@@ -948,7 +948,11 @@ function watchLinkFor(req) {
   if (!auth.startsWith('Bearer ')) return null;
   const link = findWatchLink(db, auth.slice(7).trim(), uid => {
     const u = db.users.find(x => x.id === uid);
-    return u && !u.disabled ? sessionVersion(u) : null;
+    if (!u || u.disabled) return null;
+    if (u.tenantId && u.saasRole !== 'superadmin' && getTenantAccessState(DATA, u.tenantId).blocked) {
+      return null;
+    }
+    return sessionVersion(u);
   });
   if (link && touchWatchLink(link)) saveDb();
   return link;
@@ -1231,6 +1235,7 @@ const THROTTLED = {
   'POST /api/account/passkeys/options': null, 'POST /api/account/device-link': null,
   // Pairing a phone: the same, for the password that may prove it.
   'POST /api/pair/create': null,
+  'POST /api/pair/redeem': 'link',
   // A watch's pairing code (watch-relay.js): a wrong one counts like a wrong device link.
   'POST /api/watch/redeem': 'watch', 'POST /api/watch/pair': null,
   'DELETE /api/account/passkeys': null,
@@ -1607,10 +1612,11 @@ const shouldEchoDevOtp = () => (
 );
 
 async function handleLoginDeviceVerification(req, res, body, user, target) {
-  const enforceOtp = body.requireEmailOtp === true || Boolean(body.challengeId) || Boolean(body.otpCode);
+  const serverEnforceOtp = Boolean(user?.email && (user.emailVerified === true || process.env.REQUIRE_EMAIL_OTP === '1'));
+  const enforceOtp = serverEnforceOtp || body.requireEmailOtp === true || Boolean(body.challengeId) || Boolean(body.otpCode);
   if (!enforceOtp) {
-    const trustedDeviceToken = body.deviceId ? makeTrustedDeviceToken(user, body.deviceId, SECRET) : undefined;
-    return { proceed: true, trustedDeviceToken };
+    // Nunca emitir trustedDeviceToken de 90 dias sem verificação OTP efetiva
+    return { proceed: true, trustedDeviceToken: undefined };
   }
   const userEmail = normalizeEmail(user.email || target.k);
   if (!userEmail) {
@@ -1705,7 +1711,8 @@ async function handleLoginDeviceVerification(req, res, body, user, target) {
 }
 
 function verifyRegistrationOtpChallenge(req, res, body, email) {
-  const enforceOtp = body.requireEmailOtp === true || Boolean(body.challengeId) || Boolean(body.otpCode);
+  const serverEnforceOtp = process.env.REQUIRE_EMAIL_OTP === '1' || (Boolean(email) && isEmailDeliveryConfigured());
+  const enforceOtp = serverEnforceOtp || body.requireEmailOtp === true || Boolean(body.challengeId) || Boolean(body.otpCode);
   if (!enforceOtp) return { ok: true, challengeId: null, phone: cleanWhatsAppPhone(body.phone || '') };
   if (!email) {
     json(res, 400, EMAIL_ERRORS.invalid);
@@ -1826,7 +1833,9 @@ const passwordRoutes = {
     }
     const problem = passwordProblem(body.password, name);
     if (problem) return policyError(res, problem);
-    if (body.termsAccepted === false || (body.requireTerms === true && body.termsAccepted !== true)) {
+    const hasEmailEarly = typeof body.email === 'string' && body.email.trim() !== '';
+    const enforceTerms = process.env.REQUIRE_TERMS === '1' || body.requireTerms === true || (hasEmailEarly && isEmailDeliveryConfigured());
+    if (body.termsAccepted === false || (enforceTerms && body.termsAccepted !== true)) {
       return json(res, 400, {
         error: 'É necessário aceitar os Termos de Uso e a Política de Privacidade (LGPD) para concluir o cadastro.',
         code: 'terms-acceptance-required'
@@ -2496,6 +2505,14 @@ const passkeyRoutes = {
       audit(req, 'auth.link.fail', { ok: false, uid: link.userId, msg: 'user-unavailable' });
       return json(res, 400, LINK_INVALID);
     }
+    if (user.tenantId && user.saasRole !== 'superadmin' && isTenantSuspended(DATA, user.tenantId)) {
+      audit(req, 'auth.link.fail', { ok: false, user, msg: 'tenant-suspended' });
+      return json(res, 403, { error: 'O acesso desta academia está suspenso no momento.' });
+    }
+    if (isStaffPortalAccount(user)) {
+      audit(req, 'auth.link.fail', { ok: false, user, msg: 'staff-account-blocked' });
+      return json(res, 403, staffAccountBlockedPayload(user));
+    }
     // A recovery code still works on a profile full of passkeys: the oldest unused one makes room
     // (verify below). The lost devices' passkeys are what fill it.
     if (link.kind !== 'recovery' && passkeyCount(user) >= MAX_PASSKEYS) return json(res, 409, LIMIT);
@@ -2523,6 +2540,14 @@ const passkeyRoutes = {
       return json(res, 400, { error: 'challenge expired, try again', code: 'challenge-expired' });
     }
     const owner = db.users.find(u => u.id === link.userId);
+    if (owner && owner.tenantId && owner.saasRole !== 'superadmin' && isTenantSuspended(DATA, owner.tenantId)) {
+      audit(req, 'auth.link.fail', { ok: false, user: owner, msg: 'tenant-suspended' });
+      return json(res, 403, { error: 'O acesso desta academia está suspenso no momento.' });
+    }
+    if (owner && isStaffPortalAccount(owner)) {
+      audit(req, 'auth.link.fail', { ok: false, user: owner, msg: 'staff-account-blocked' });
+      return json(res, 403, staffAccountBlockedPayload(owner));
+    }
     const cred = await newPasskey(req, res, c, body, 'auth.link.fail', owner || { id: link.userId });
     if (!cred) return;
     // Everything above awaited: valida e consome o device link atomicamente dentro de BEGIN IMMEDIATE.
@@ -2533,6 +2558,12 @@ const passkeyRoutes = {
         const user = db.users.find(u => u.id === link.userId);
         if (findDeviceLink(db, code) !== link || !user || user.disabled) {
           return { kind: 'invalid' };
+        }
+        if (user.tenantId && user.saasRole !== 'superadmin' && isTenantSuspended(DATA, user.tenantId)) {
+          return { kind: 'suspended', user };
+        }
+        if (isStaffPortalAccount(user)) {
+          return { kind: 'staff-blocked', user };
         }
         const consumed = consumeDeviceLinkSqlite(DATA, link.h);
         if (!consumed) {
@@ -2565,6 +2596,14 @@ const passkeyRoutes = {
     if (linkOutcome.kind === 'invalid') {
       audit(req, 'auth.link.fail', { ok: false, uid: link.userId, msg: 'link-invalid' });
       return json(res, 400, LINK_INVALID);
+    }
+    if (linkOutcome.kind === 'suspended') {
+      audit(req, 'auth.link.fail', { ok: false, user: linkOutcome.user, msg: 'tenant-suspended' });
+      return json(res, 403, { error: 'O acesso desta academia está suspenso no momento.' });
+    }
+    if (linkOutcome.kind === 'staff-blocked') {
+      audit(req, 'auth.link.fail', { ok: false, user: linkOutcome.user, msg: 'staff-account-blocked' });
+      return json(res, 403, staffAccountBlockedPayload(linkOutcome.user));
     }
     const { user, added, dropped } = linkOutcome;
     audit(req, recovery ? 'auth.recovery.ok' : 'auth.link.ok', { user, msg: [added.row.name, dropped && `replaced ${dropped.name || 'a passkey'}`].filter(Boolean).join(', ') || null });
@@ -2833,7 +2872,9 @@ const routes = {
     const body = await readBody(req);
     const name = text(body.name).trim().slice(0, 40);
     if (!name) return json(res, 400, { error: 'name required' });
-    if (body.termsAccepted === false || (body.requireTerms === true && body.termsAccepted !== true)) {
+    const hasEmailEarly = typeof body.email === 'string' && body.email.trim() !== '';
+    const enforceTerms = process.env.REQUIRE_TERMS === '1' || body.requireTerms === true || (hasEmailEarly && isEmailDeliveryConfigured());
+    if (body.termsAccepted === false || (enforceTerms && body.termsAccepted !== true)) {
       return json(res, 400, {
         error: 'É necessário aceitar os Termos de Uso e a Política de Privacidade (LGPD) para concluir o cadastro.',
         code: 'terms-acceptance-required'
@@ -3186,10 +3227,12 @@ const routes = {
   // the code IS the credential, one-shot and 5-minute-lived like a WebAuthn challenge.
   'POST /api/pair/redeem': async (req, res) => {
     const body = await readBody(req);
+    if (addressPaused(req, res, 'link')) return;
     const code = text(body.code).trim().toUpperCase();
     const p = pairings.get(code);
     if (p) pairings.delete(code);
     if (!p || p.exp < Date.now()) {
+      strikeAddress(req, 'link');
       auditFail(req, 'auth.pair.fail', { ok: false, msg: 'code-invalid' });
       return json(res, 400, { error: 'invalid or expired code', code: 'pair-invalid' });
     }
@@ -3197,6 +3240,14 @@ const routes = {
     if (!user || user.disabled) {
       audit(req, 'auth.pair.fail', { ok: false, uid: p.uid, msg: 'user-unavailable' });
       return json(res, 400, { error: 'invalid or expired code', code: 'pair-invalid' });
+    }
+    if (user.tenantId && user.saasRole !== 'superadmin' && isTenantSuspended(DATA, user.tenantId)) {
+      audit(req, 'auth.pair.fail', { ok: false, user, msg: 'tenant-suspended' });
+      return json(res, 403, { error: 'O acesso desta academia está suspenso no momento.' });
+    }
+    if (isStaffPortalAccount(user)) {
+      audit(req, 'auth.pair.fail', { ok: false, user, msg: 'staff-account-blocked' });
+      return json(res, 403, staffAccountBlockedPayload(user));
     }
     audit(req, 'auth.pair.ok', { user });
     json(res, 200, { token: makeSession(user), user: publicUser(user) });
@@ -3221,14 +3272,27 @@ const routes = {
       const uid = takeWatchCode(watchCodes, text(body.code));
       const user = uid && db.users.find(u => u.id === uid);
       if (!user || user.disabled) return null;
+      if (user.tenantId && user.saasRole !== 'superadmin') {
+        const access = getTenantAccessState(DATA, user.tenantId);
+        if (access.blocked) return { kind: 'blocked', user };
+        if (access.readOnly || access.accessStage === 'soft_locked') return { kind: 'readonly', user };
+      }
       const { token, link } = createWatchLink(db, user.id, sessionVersion(user), text(body.name));
       saveDb();
-      return { token, link, user };
+      return { kind: 'ok', token, link, user };
     });
     if (!redeemed) {
       strikeAddress(req, 'watch');
       auditFail(req, 'auth.watch.fail', { ok: false, msg: 'code-invalid' });
       return json(res, 400, { error: 'invalid or expired code', code: 'pair-invalid' });
+    }
+    if (redeemed.kind === 'blocked') {
+      audit(req, 'auth.watch.fail', { ok: false, user: redeemed.user, msg: 'tenant-suspended' });
+      return json(res, 403, { error: 'O acesso desta academia está suspenso no momento.' });
+    }
+    if (redeemed.kind === 'readonly') {
+      rejectIfTenantReadOnly(req, res, redeemed.user);
+      return;
     }
     audit(req, 'auth.watch.ok', { user: redeemed.user, msg: redeemed.link.name });
     json(res, 200, { token: redeemed.token, id: redeemed.link.id, name: redeemed.user.name || '' });
@@ -3294,6 +3358,8 @@ const routes = {
   'POST /api/watch/box': async (req, res) => {
     const link = watchLinkFor(req);
     if (!link) return json(res, 401, { error: 'not paired', code: 'watch-unpaired' });
+    const watchUser = db.users.find(u => u.id === link.userId);
+    if (watchUser && rejectIfTenantReadOnly(req, res, watchUser)) return;
     const body = await readBody(req);
     const { accepted, snapshot, snapAt } = runInTransaction(getSqliteInstance(DATA), () => {
       const box = readBox(link.userId);
@@ -3408,11 +3474,32 @@ const routes = {
       }
       delete body.state.active;
       if (user.saasRole === 'student' || user.role === 'student') {
-        if (cur && Object.prototype.hasOwnProperty.call(cur, 'videoReviews')) {
-          body.state.videoReviews = cur.videoReviews;
+        for (const k of ['videoReviews', 'assessments', 'routineArchive', 'prescriptionNotice']) {
+          if (cur && Object.prototype.hasOwnProperty.call(cur, k)) {
+            body.state[k] = cur[k];
+          } else {
+            delete body.state[k];
+          }
         }
-        if (cur && Object.prototype.hasOwnProperty.call(cur, 'assessments')) {
-          body.state.assessments = cur.assessments;
+        if (Array.isArray(body.state.routines)) {
+          const curById = new Map(
+            (Array.isArray(cur?.routines) ? cur.routines : [])
+              .filter(r => r && r.id != null)
+              .map(r => [String(r.id), r])
+          );
+          body.state.routines = body.state.routines.map(r => {
+            if (!r || typeof r !== 'object') return r;
+            const prev = r.id != null ? curById.get(String(r.id)) : null;
+            const clean = { ...r };
+            for (const pk of ['prescribedBy', 'prescribedAt', 'prescribedByName']) {
+              if (prev && Object.prototype.hasOwnProperty.call(prev, pk)) {
+                clean[pk] = prev[pk];
+              } else {
+                delete clean[pk];
+              }
+            }
+            return clean;
+          });
         }
       }
       const storedReset = Number(cur?.resetAt) || 0;
@@ -3833,12 +3920,28 @@ const routes = {
   // Routes live in coach/routes.js and are handed the helpers above rather than importing
   // them: they are closures over db and SECRET, and passing them in keeps that module free of
   // a cycle. Every one of them is inert while the feature is unconfigured.
-  ...coachRoutes({ json, readBody, readSession, requireAdmin, dataDir: DATA }),
+  ...coachRoutes({
+    json,
+    readBody,
+    readSession,
+    requireAdmin: (req, res) => {
+      const u = requireAdmin(req, res);
+      if (!u) return null;
+      if (!isSuperAdminUser(u)) {
+        audit(req, 'admin.denied', { ok: false, user: u, msg: 'coach-superadmin-required' });
+        json(res, 403, { error: 'forbidden' });
+        return null;
+      }
+      return u;
+    },
+    rejectIfTenantReadOnly,
+    dataDir: DATA
+  }),
 
   /* ---------- integrations ---------- */
   // integrations/routes.js, handed the same helpers. With INTEGRATIONS unset they answer an empty
   // list (GET) or 404 "off", so the routes exist on every server and the app can tell.
-  ...integrationRoutes({ json, readBody, readSession, hub: integrations, audit }),
+  ...integrationRoutes({ json, readBody, readSession, rejectIfTenantReadOnly, hub: integrations, audit }),
   ...createSaasRoutes({
     json,
     readBody,
@@ -3861,6 +3964,11 @@ const routes = {
       for (const [k, v] of pairings) if (v.uid === u.id) pairings.delete(k);
       dropDeviceLinks(db, u.id);
       dropWatchLinks(db, u.id);
+    },
+    onPasswordChanged: u => {
+      if (!u?.id) return;
+      for (const [k, v] of pairings) if (v.uid === u.id) pairings.delete(k);
+      dropDeviceLinks(db, u.id);
     },
     passwordAttempt,
     acctKey,

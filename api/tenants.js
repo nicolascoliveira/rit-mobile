@@ -781,7 +781,7 @@ export function saveTenantBranding(tenantDir, branding) {
       if (k === 'logoUrl') {
         allowed[k] = sanitizeBrandingLogoUrl(rawVal);
       } else {
-        allowed[k] = rawVal.slice(0, 300);
+        allowed[k] = rawVal.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
       }
     }
   }

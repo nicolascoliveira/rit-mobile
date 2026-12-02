@@ -123,7 +123,7 @@ export async function evaluateTenantEngagement({
   if (!tenant?.id || tenant.id === 'default') return result;
 
   const access = getTenantAccessState(dataDir, tenant.id, nowMs);
-  if (access.blocked) return result;
+  if (access.blocked || access.readOnly || access.accessStage === 'soft_locked') return result;
 
   const s = tenant.settings || {};
   const runWeekly = Boolean(s.autoWeeklyCheckin || forceWeekly);
@@ -140,7 +140,8 @@ export async function evaluateTenantEngagement({
 
   const evo = resolveTenantEvolutionSettings(dataDir, tenant.id);
   const hasOwnWa = Boolean(evo.evolutionUrl && evo.evolutionInstance);
-  const hasPlatformWa = !evo.evolutionUrl && Boolean(
+  const isTrialTenant = tenant.status === 'trial';
+  const hasPlatformWa = !evo.evolutionUrl && !isTrialTenant && Boolean(
     String(process.env.EVOLUTION_API_URL || '').trim() &&
     String(process.env.EVOLUTION_API_KEY || '').trim()
   );
