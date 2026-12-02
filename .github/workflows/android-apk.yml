@@ -73,6 +73,22 @@ jobs:
           npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
           npm --prefix portal ci --ignore-scripts --no-audit --no-fund
 
+      - name: Validar parâmetros de segurança do build/release
+        env:
+          INPUT_API_BASE: ${{ inputs.api_base || 'https://painel.treinerit.com.br' }}
+          INPUT_VARIANT: ${{ inputs.variant || 'release' }}
+          IS_RELEASE_RUN: ${{ github.ref_type == 'tag' || inputs.publish_release == true }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$INPUT_API_BASE" =~ ^https://([a-z0-9-]+\.)?treinerit\.com\.br$ ]]; then
+            echo "::error::api_base inválido ($INPUT_API_BASE). Apenas domínios HTTPS oficiais *.treinerit.com.br são permitidos."
+            exit 1
+          fi
+          if [ "$IS_RELEASE_RUN" = "true" ] && [ "$INPUT_VARIANT" != "release" ]; then
+            echo "::error::Publicação em GitHub Releases exige variant=release (recebido: $INPUT_VARIANT)."
+            exit 1
+          fi
+
       - name: Gerar bundle mobile unificado (Rit Aluno + Rit Painel) e cap sync
         working-directory: frontend
         env:
@@ -95,9 +111,11 @@ jobs:
           fi
 
       - name: Assinar e preparar APK instalável
+        id: sign_apk
         env:
           INPUT_VARIANT: ${{ inputs.variant || 'release' }}
           INPUT_API_BASE: ${{ inputs.api_base || 'https://painel.treinerit.com.br' }}
+          IS_RELEASE_RUN: ${{ github.ref_type == 'tag' || inputs.publish_release == true }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -110,6 +128,10 @@ jobs:
           mkdir -p "$OUT_DIR"
 
           if [ "$VARIANT" = "debug" ]; then
+            if [ "$IS_RELEASE_RUN" = "true" ]; then
+              echo "::error::Recusando build debug em execução de release."
+              exit 1
+            fi
             SRC_APK="frontend/android/app/build/outputs/apk/sideload/debug/app-sideload-debug.apk"
             DEST_NAME="Rit-${VER}-debug.apk"
             cp "$SRC_APK" "$OUT_DIR/$DEST_NAME"
@@ -134,6 +156,10 @@ jobs:
               DEST_NAME="Rit-${VER}-release.apk"
               SIGNED_MODE="production-secrets"
             else
+              if [ "$IS_RELEASE_RUN" = "true" ]; then
+                echo "::error::Secrets de assinatura de produção ausentes (ANDROID_KEYSTORE_BASE64/PASSWORD/ALIAS). Publicação abortada em modo fail-closed."
+                exit 1
+              fi
               KS_PATH="/tmp/rit-preview.keystore"
               KS_PASS="rit-preview-android"
               KS_ALIAS="rit-preview"
@@ -153,6 +179,8 @@ jobs:
             "$BT/apksigner" verify --print-certs "$OUT_DIR/$DEST_NAME"
             (cd "$OUT_DIR" && sha256sum "$DEST_NAME" > "${DEST_NAME}.sha256")
           fi
+          echo "signed_mode=$SIGNED_MODE" >> "$GITHUB_OUTPUT"
+          echo "dest_name=$DEST_NAME" >> "$GITHUB_OUTPUT"
 
           {
             echo "### APK Rit gerado com sucesso"
@@ -176,18 +204,24 @@ jobs:
           if-no-files-found: error
 
       - name: Publicar no GitHub Releases
-        if: github.ref_type == 'tag' || inputs.publish_release == true
+        if: (github.ref_type == 'tag' || inputs.publish_release == true) && steps.sign_apk.outputs.signed_mode == 'production-secrets'
         env:
           GH_TOKEN: ${{ github.token }}
+          SIGNED_MODE: ${{ steps.sign_apk.outputs.signed_mode }}
+          DEST_NAME: ${{ steps.sign_apk.outputs.dest_name }}
         run: |
+          if [ "$SIGNED_MODE" != "production-secrets" ]; then
+            echo "::error::Recusando publicação sem assinatura oficial de produção ($SIGNED_MODE)."
+            exit 1
+          fi
           TAG_NAME="${GITHUB_REF_NAME}"
           if [ "${{ github.ref_type }}" != "tag" ]; then
             TAG_NAME="apk-v$(node -p "require('./frontend/package.json').version")-${{ github.run_number }}"
           fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" out/*.apk out/*.sha256 --clobber
+            gh release upload "$TAG_NAME" "out/$DEST_NAME" "out/${DEST_NAME}.sha256" --clobber
           else
-            gh release create "$TAG_NAME" out/*.apk out/*.sha256 \
+            gh release create "$TAG_NAME" "out/$DEST_NAME" "out/${DEST_NAME}.sha256" \
               --title "Rit Android $TAG_NAME" \
               --notes "APK unificado Rit (App do Aluno + Rit Painel)."
           fi

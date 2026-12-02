@@ -116,31 +116,35 @@ apply_family() {
 
     # Conecta INPUT (serviços locais) e DOCKER-USER (containers Docker, ex: rit-caddy)
     # Somente portas 80/tcp, 443/tcp e 443/udp são direcionadas à chain RIT-CLOUDFLARE.
+    # IMPORTANTE: inserir (-I) ANTES da regra padrão "-A DOCKER-USER -j RETURN" do Docker
+    # (caso contrário -A fica após o RETURN e nunca é avaliada).
     if [[ "$MODE" == "--apply" ]]; then
-        $bin -C INPUT ! -i lo -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME" 2>/dev/null || \
-            $bin -A INPUT ! -i lo -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
-        $bin -C INPUT ! -i lo -p udp --dport 443 -j "$CHAIN_NAME" 2>/dev/null || \
-            $bin -A INPUT ! -i lo -p udp --dport 443 -j "$CHAIN_NAME"
+        $bin -D INPUT ! -i lo -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME" 2>/dev/null || true
+        $bin -D INPUT ! -i lo -p udp --dport 443 -j "$CHAIN_NAME" 2>/dev/null || true
+        $bin -I INPUT 4 ! -i lo -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
+        $bin -I INPUT 5 ! -i lo -p udp --dport 443 -j "$CHAIN_NAME"
 
         if $bin -L DOCKER-USER -n >/dev/null 2>&1; then
-            # Preserva tráfego interno entre bridges Docker antes do filtro externo
+            # Remove saltos antigos (inclusive eventuais -A após RETURN) para garantir ordem determinística
+            $bin -D DOCKER-USER -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME" 2>/dev/null || true
+            $bin -D DOCKER-USER -p udp --dport 443 -j "$CHAIN_NAME" 2>/dev/null || true
+            # Preserva tráfego interno entre bridges Docker antes do filtro externo (posições 1..3)
             $bin -C DOCKER-USER -i docker0 -j RETURN 2>/dev/null || $bin -I DOCKER-USER 1 -i docker0 -j RETURN
             $bin -C DOCKER-USER -i br-+ -j RETURN 2>/dev/null || $bin -I DOCKER-USER 2 -i br-+ -j RETURN
             $bin -C DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN 2>/dev/null || \
                 $bin -I DOCKER-USER 3 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-            $bin -C DOCKER-USER -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME" 2>/dev/null || \
-                $bin -A DOCKER-USER -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
-            $bin -C DOCKER-USER -p udp --dport 443 -j "$CHAIN_NAME" 2>/dev/null || \
-                $bin -A DOCKER-USER -p udp --dport 443 -j "$CHAIN_NAME"
+            # Insere filtro Cloudflare nas posições 4..5, ANTES do "-A DOCKER-USER -j RETURN" final do Docker
+            $bin -I DOCKER-USER 4 -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
+            $bin -I DOCKER-USER 5 -p udp --dport 443 -j "$CHAIN_NAME"
         fi
     else
-        run_fw "$bin" -A INPUT ! -i lo -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
-        run_fw "$bin" -A INPUT ! -i lo -p udp --dport 443 -j "$CHAIN_NAME"
+        run_fw "$bin" -I INPUT 4 ! -i lo -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
+        run_fw "$bin" -I INPUT 5 ! -i lo -p udp --dport 443 -j "$CHAIN_NAME"
         run_fw "$bin" -I DOCKER-USER 1 -i docker0 -j RETURN
         run_fw "$bin" -I DOCKER-USER 2 -i br-+ -j RETURN
         run_fw "$bin" -I DOCKER-USER 3 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-        run_fw "$bin" -A DOCKER-USER -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
-        run_fw "$bin" -A DOCKER-USER -p udp --dport 443 -j "$CHAIN_NAME"
+        run_fw "$bin" -I DOCKER-USER 4 -p tcp -m multiport --dports 80,443 -j "$CHAIN_NAME"
+        run_fw "$bin" -I DOCKER-USER 5 -p udp --dport 443 -j "$CHAIN_NAME"
     fi
 }
 

@@ -11,12 +11,20 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DATA_DIR="${DATA_DIR:-$ROOT_DIR/data}"
-BACKUP_DIR="${BACKUP_DIR:-$DATA_DIR/backups/daily_archives}"
+if [ -n "${BACKUP_DIR:-}" ]; then
+    BACKUP_DIR="$BACKUP_DIR"
+elif [ -d "$ROOT_DIR/backups/daily_archives" ]; then
+    BACKUP_DIR="$ROOT_DIR/backups/daily_archives"
+else
+    BACKUP_DIR="$DATA_DIR/backups/daily_archives"
+fi
 ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env}"
-TMP_DIR="${TMPDIR:-/tmp}/rit-restore-check-$$"
+TMP_DIR=""
 
 cleanup() {
-    rm -rf "$TMP_DIR"
+    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+        rm -rf "$TMP_DIR"
+    fi
 }
 trap cleanup EXIT
 
@@ -71,7 +79,25 @@ fi
 read_env_if_unset "BACKUP_ENCRYPTION_KEY"
 
 umask 077
-mkdir -p "$TMP_DIR"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rit-restore-check.XXXXXXXXXX")"
+chmod 700 "$TMP_DIR"
+
+verify_and_decrypt_etm() {
+    local enc_file="$1"
+    local out_file="$2"
+    local mac_file="${enc_file}.sha256mac"
+    if [ -f "$mac_file" ]; then
+        local expected actual
+        expected="$(tr -d '[:space:]' < "$mac_file")"
+        actual="$(openssl dgst -sha256 -mac HMAC -macopt "key:${BACKUP_ENCRYPTION_KEY}" "$enc_file" | awk '{print $NF}')"
+        if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+            echo "[$(date +'%T')] ERRO: falha na verificação HMAC-SHA256 de $(basename "$enc_file")" >&2
+            return 1
+        fi
+    fi
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_ENCRYPTION_KEY -in "$enc_file" -out "$out_file" 2>/dev/null \
+        || openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:BACKUP_ENCRYPTION_KEY -in "$enc_file" -out "$out_file"
+}
 
 echo "[$(date +'%T')] Iniciando verificação de restore em sandbox isolado ($TMP_DIR)..."
 
@@ -82,8 +108,8 @@ if [ ! -d "$BACKUP_DIR" ]; then
     exit 1
 fi
 
-LATEST_SQLITE="$(ls -1t "$BACKUP_DIR"/rit-db-*.sqlite "$BACKUP_DIR"/rit-db-*.sqlite.gz 2>/dev/null | head -n 1 || true)"
-LATEST_PG="$(ls -1t "$BACKUP_DIR"/evolution-pg-*.sql.gz 2>/dev/null | head -n 1 || true)"
+LATEST_SQLITE="$(ls -1t "$BACKUP_DIR"/rit-db-*.sqlite.enc "$BACKUP_DIR"/rit-db-*.sqlite "$BACKUP_DIR"/rit-db-*.sqlite.gz 2>/dev/null | head -n 1 || true)"
+LATEST_PG="$(ls -1t "$BACKUP_DIR"/evolution-pg-*.sql.gz.enc "$BACKUP_DIR"/evolution-pg-*.sql.gz 2>/dev/null | head -n 1 || true)"
 LATEST_UPLOADS="$(ls -1t "$BACKUP_DIR"/uploads-*.tar.gz 2>/dev/null | head -n 1 || true)"
 LATEST_SECRETS="$(ls -1t "$BACKUP_DIR"/secrets-*.tar.gz.enc 2>/dev/null | head -n 1 || true)"
 
@@ -96,7 +122,13 @@ echo "[$(date +'%T')] Último SQLite encontrado: $(basename "$LATEST_SQLITE")"
 # 2/4 — Restaurar rit.db no sandbox e executar PRAGMA integrity_check via node:sqlite
 progress "█████░░░░░" "50" "2/4" "Validando integridade do SQLite (PRAGMA integrity_check)"
 RESTORED_DB="$TMP_DIR/rit.db"
-if [[ "$LATEST_SQLITE" == *.gz ]]; then
+if [[ "$LATEST_SQLITE" == *.enc ]]; then
+    if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+        echo "[$(date +'%T')] ERRO: snapshot SQLite criptografado encontrado, mas BACKUP_ENCRYPTION_KEY não está definida." >&2
+        exit 1
+    fi
+    verify_and_decrypt_etm "$LATEST_SQLITE" "$RESTORED_DB"
+elif [[ "$LATEST_SQLITE" == *.gz ]]; then
     gzip -dc "$LATEST_SQLITE" > "$RESTORED_DB"
 else
     cp "$LATEST_SQLITE" "$RESTORED_DB"
@@ -163,8 +195,17 @@ fi
 # 3/4 — Validar descompressão do dump PostgreSQL (gzip -t) e mídias (tar -tzf)
 progress "████████░░" "75" "3/4" "Validando dump PostgreSQL (gzip -t) e arquivo de mídias"
 if [ -n "$LATEST_PG" ]; then
-    gzip -t "$LATEST_PG"
-    PG_HEAD="$(gzip -dc "$LATEST_PG" | head -n 30 || true)"
+    PG_TO_CHECK="$LATEST_PG"
+    if [[ "$LATEST_PG" == *.enc ]]; then
+        if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+            echo "[$(date +'%T')] ERRO: dump PostgreSQL criptografado encontrado, mas BACKUP_ENCRYPTION_KEY não está definida." >&2
+            exit 1
+        fi
+        PG_TO_CHECK="$TMP_DIR/evolution-pg.sql.gz"
+        verify_and_decrypt_etm "$LATEST_PG" "$PG_TO_CHECK"
+    fi
+    gzip -t "$PG_TO_CHECK"
+    PG_HEAD="$(gzip -dc "$PG_TO_CHECK" | head -n 30 || true)"
     if ! grep -qE "PostgreSQL|SET |CREATE |--" <<<"$PG_HEAD"; then
         echo "[$(date +'%T')] ERRO: dump PostgreSQL $(basename "$LATEST_PG") não parece conter SQL válido" >&2
         exit 1
@@ -191,7 +232,7 @@ if [ -n "${BACKUP_ENCRYPTION_KEY:-}" ]; then
     DECRYPTED_TAR="$TMP_DIR/secrets.tar.gz"
     SECRETS_OUT="$TMP_DIR/secrets_extracted"
     mkdir -p "$SECRETS_OUT"
-    openssl enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:BACKUP_ENCRYPTION_KEY -in "$LATEST_SECRETS" -out "$DECRYPTED_TAR"
+    verify_and_decrypt_etm "$LATEST_SECRETS" "$DECRYPTED_TAR"
     tar -tzf "$DECRYPTED_TAR" >/dev/null
     tar -xzf "$DECRYPTED_TAR" -C "$SECRETS_OUT"
     EXTRACTED_FILES="$(find "$SECRETS_OUT" -type f | wc -l | tr -d ' ')"

@@ -279,12 +279,22 @@ test('multi-tenant isolation on /api/admin/*, PUT /api/data review preservation,
   assert.deepEqual(afterGet.body.state.videoReviews, trainerReviews);
   assert.deepEqual(afterGet.body.state.assessments, trainerAssessments);
 
-  // 6. Superadmin OTP password reset blocked + OTP quota (429 on 6th request) + successful B2B password reset
+  // 6. Superadmin OTP password reset blocked (resposta uniforme anti-enumeração, sem emitir OTP) + OTP quota (429 on 6th request) + successful B2B password reset
   const superOtp = await apiReq('POST', '/api/auth/verification/send', {
     body: { email: 'owner@treinerit.com.br', purpose: 'reset' }
   });
-  assert.equal(superOtp.status, 403);
-  assert.equal(superOtp.body.code, 'superadmin-reset-blocked');
+  assert.equal(superOtp.status, 200);
+  assert.equal(superOtp.body.devOtpCode, undefined, 'Superadmin não deve receber desafio OTP');
+  assert.equal(superOtp.body.maskedPhone, null, 'Reset não autenticado não deve vazar telefone mascarado');
+  const superResetAttempt = await apiReq('POST', '/api/saas/auth/password-reset', {
+    body: {
+      email: 'owner@treinerit.com.br',
+      challengeId: superOtp.body.challengeId,
+      otpCode: '123456',
+      password: 'NewSuperPassword!2026'
+    }
+  });
+  assert.equal(superResetAttempt.status, 403);
 
   let lastChallenge = null;
   for (let i = 1; i <= 5; i++) {

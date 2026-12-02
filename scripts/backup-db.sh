@@ -11,7 +11,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 DATA_DIR="${DATA_DIR:-$ROOT_DIR/data}"
-BACKUP_DIR="${BACKUP_DIR:-$DATA_DIR/backups/daily_archives}"
+# Armazena backups fora de DATA_DIR para impedir acesso ou adulteração pelo container da API
+BACKUP_DIR="${BACKUP_DIR:-$ROOT_DIR/backups/daily_archives}"
 ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env}"
 LOCAL_RETENTION_DAYS="${BACKUP_LOCAL_RETENTION_DAYS:-14}"
 REMOTE_RETENTION_DAYS="${BACKUP_REMOTE_RETENTION_DAYS:-30}"
@@ -74,7 +75,7 @@ elif [ -f "$BACKUP_ENV_FILE" ]; then
     set +a
 fi
 
-read_env_if_unset "BACKUP_ENCRYPTION_KEY"
+# BACKUP_ENCRYPTION_KEY nunca deve ser carregada de .env (exposto ao container api); use /opt/rit/.backup.env (chmod 600)
 read_env_if_unset "BACKUP_R2_REMOTE"
 read_env_if_unset "BACKUP_S3_BUCKET"
 read_env_if_unset "BACKUP_LOCAL_RETENTION_DAYS"
@@ -82,7 +83,19 @@ read_env_if_unset "BACKUP_REMOTE_RETENTION_DAYS"
 LOCAL_RETENTION_DAYS="${BACKUP_LOCAL_RETENTION_DAYS:-$LOCAL_RETENTION_DAYS}"
 REMOTE_RETENTION_DAYS="${BACKUP_REMOTE_RETENTION_DAYS:-$REMOTE_RETENTION_DAYS}"
 
+encrypt_file_etm() {
+    local src_file="$1"
+    local dst_enc="${src_file}.enc"
+    openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_ENCRYPTION_KEY -in "$src_file" -out "${dst_enc}.tmp"
+    mv "${dst_enc}.tmp" "$dst_enc"
+    chmod 600 "$dst_enc"
+    openssl dgst -sha256 -mac HMAC -macopt "key:${BACKUP_ENCRYPTION_KEY}" "$dst_enc" | awk '{print $NF}' > "${dst_enc}.sha256mac"
+    chmod 600 "${dst_enc}.sha256mac"
+    rm -f "$src_file"
+}
+
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 umask 077
 
 echo "[$(date +'%T')] Iniciando rotina de backup de produção da Rit..."
@@ -133,6 +146,10 @@ if [ -f "$SQLITE_DB" ]; then
         echo "[$(date +'%T')] ERRO: nem node:sqlite nem sqlite3 disponíveis para backup online de $SQLITE_DB" >&2
         exit 1
     fi
+    if [ -n "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+        encrypt_file_etm "$SQLITE_DEST"
+        SQLITE_DEST="${SQLITE_DEST}.enc"
+    fi
     echo "[$(date +'%T')] Snapshot SQLite concluído: $SQLITE_DEST"
 else
     echo "[$(date +'%T')] Aviso: rit.db não encontrado em $DATA_DIR"
@@ -148,6 +165,10 @@ if [ -n "$PG_CONTAINER" ]; then
         gzip -t "${PG_DEST}.tmp"
         mv "${PG_DEST}.tmp" "$PG_DEST"
         chmod 600 "$PG_DEST"
+        if [ -n "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+            encrypt_file_etm "$PG_DEST"
+            PG_DEST="${PG_DEST}.enc"
+        fi
         echo "[$(date +'%T')] Dump PostgreSQL concluído: $PG_DEST"
     else
         rm -f "${PG_DEST}.tmp"
@@ -196,10 +217,12 @@ if [ -n "${BACKUP_ENCRYPTION_KEY:-}" ]; then
     fi
 
     if [ "$SECRET_COUNT" -gt 0 ]; then
-        tar -czf - -C "$STAGE_DIR" . | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass env:BACKUP_ENCRYPTION_KEY -out "${SECRETS_DEST}.tmp"
+        tar -czf - -C "$STAGE_DIR" . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_ENCRYPTION_KEY -out "${SECRETS_DEST}.tmp"
         mv "${SECRETS_DEST}.tmp" "$SECRETS_DEST"
         chmod 600 "$SECRETS_DEST"
-        echo "[$(date +'%T')] Pacote de segredos criptografado concluído: $SECRETS_DEST ($SECRET_COUNT arquivo(s))"
+        openssl dgst -sha256 -mac HMAC -macopt "key:${BACKUP_ENCRYPTION_KEY}" "$SECRETS_DEST" | awk '{print $NF}' > "${SECRETS_DEST}.sha256mac"
+        chmod 600 "${SECRETS_DEST}.sha256mac"
+        echo "[$(date +'%T')] Pacote de segredos criptografado (Encrypt-then-MAC) concluído: $SECRETS_DEST ($SECRET_COUNT arquivo(s))"
     else
         echo "[$(date +'%T')] Aviso: nenhum secret*, vapid*.json ou .env encontrado para criptografar."
     fi

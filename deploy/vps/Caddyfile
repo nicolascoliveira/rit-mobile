@@ -140,18 +140,8 @@ painel.treinerit.com.br, gestao.treinerit.com.br {
     }
 }
 
-# --- PAINEL ADMINISTRATIVO 1PANEL (VPS 2 via Cloudflare Proxy) ---
-1panel.treinerit.com.br {
-    encode zstd gzip
-    reverse_proxy 172.18.0.1:2090
-}
-
-# --- MAILCOW WEBMAIL (SOGo + Admin Mailcow via Cloudflare Proxy) ---
-webmail.treinerit.com.br {
-    encode zstd gzip
-    reverse_proxy mailcow-web:8088 {
-        header_up Host mail.treinerit.com.br
-        header_up X-Real-IP {remote_host}
-        header_up X-Forwarded-Proto https
-    }
-}
+# NOTA DE SEGURANÇA (Auditoria RIT):
+# - O painel administrativo do host (1Panel, porta 2090) NUNCA deve ser exposto neste Caddyfile;
+#   acesso exclusivamente via túnel SSH local (ver INSTRUCOES_DEPLOY_VPS.md).
+# - Interfaces de e-mail/administração (Mailcow/SOGo) não devem ser expostas publicamente sem
+#   Cloudflare Zero Trust Access / mTLS / allowlist de IP e logs de acesso dedicados.

@@ -66,7 +66,8 @@ test('Fluxo completo: E-mail obrigatório + OTP 6 dígitos (WhatsApp/E-mail) + C
       EVOLUTION_API_URL: `http://127.0.0.1:${evoPort}`,
       EVOLUTION_API_KEY: 'test-evo-key',
       EVOLUTION_INSTANCE: 'rit-instance',
-      ALLOW_LOCAL_WEBHOOKS: '1'
+      ALLOW_LOCAL_WEBHOOKS: '1',
+      ANDROID_APP_SHA256_CERT_FINGERPRINTS: 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });

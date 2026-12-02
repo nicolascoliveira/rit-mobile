@@ -696,7 +696,7 @@ test('Endpoints 5: checkout-pix, simulate-pix, admin/tenants/invoice e admin/ten
   });
   assert.equal(iMismatch.status, 422);
 
-  // 5d) POST /api/saas/admin/tenants (2x simultâneo + retry sequencial devolve 201 com mesma senha inicial)
+  // 5d) POST /api/saas/admin/tenants (2x simultâneo devolve 201 com mesmo tenant.id sem persistir/reexibir initialOwnerPassword no replay)
   const kTenant = crypto.randomUUID();
   const [t1, t2] = await Promise.all([
     srv.req('POST', '/api/saas/admin/tenants', {
@@ -713,7 +713,9 @@ test('Endpoints 5: checkout-pix, simulate-pix, admin/tenants/invoice e admin/ten
   assert.equal(t1.status, 201);
   assert.equal(t2.status, 201);
   assert.equal(t1.body.tenant.id, 'novaacad');
-  assert.equal(t2.body.initialOwnerPassword, t1.body.initialOwnerPassword);
+  assert.equal(t2.body.tenant.id, 'novaacad');
+  const pwReturnedCount = [t1.body.initialOwnerPassword, t2.body.initialOwnerPassword].filter(Boolean).length;
+  assert.equal(pwReturnedCount, 1, 'initialOwnerPassword deve ser exibida apenas na criação original, nunca persistida/reexibida no replay');
 });
 
 /* =========================================================================
