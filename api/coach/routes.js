@@ -13,6 +13,7 @@ import { canDropPrivileges, privilegeRefusal } from './adapters/spawn.js';
 import { DATA_CATEGORIES } from './core/payload.js';
 import { validateBaseUrl, validateHeaders, baseUrlFor } from './core/providers.js';
 import { getTenant } from '../tenants.js';
+import { outboundUrlError } from '../net-guard.js';
 
 // Job failures the user sees, in the app's own voice. The raw provider detail never reaches
 // them — it goes to the admin card, which is where someone can act on it (FR-47).
@@ -29,13 +30,21 @@ const USER_ERROR = {
 const hostOf = url => { try { return url ? new URL(url).host : null; } catch { return null; } };
 const HTTP_FOR = { off: 503, busy: 409, cap: 429, consent: 403, shared: 409, unprivileged: 503 };
 
-export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir = process.env.DATA_DIR || '/data' }) {
+export function coachRoutes({
+  json,
+  readBody,
+  readSession,
+  requireAdmin,
+  rejectIfTenantReadOnly = () => false,
+  dataDir = process.env.DATA_DIR || '/data'
+}) {
   /** Every user route starts the same way: signed in, feature on, feature reachable. The class
    *  goes beside the words, as enqueue's refusal sends it: the app shows its own translated line
    *  for the class, and these English words only where it has none. */
-  const guard = (req, res) => {
+  const guard = (req, res, { write = false } = {}) => {
     const user = readSession(req);
     if (!user) { json(res, 401, { error: 'not signed in' }); return null; }
+    if (write && rejectIfTenantReadOnly(req, res, user)) return null;
     if (!cfgStore.isEnabled() || !cfgStore.isConnected()) { json(res, 503, { error: USER_ERROR.off, code: 'off' }); return null; }
     if (user.tenantId && user.tenantId !== 'default' && user.saasRole !== 'superadmin' && dataDir && fs.existsSync(dataDir)) {
       const tenant = getTenant(dataDir, user.tenantId);
@@ -81,7 +90,7 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir
     },
 
     'POST /api/coach/plan': async (req, res) => {
-      const user = guard(req, res); if (!user) return;
+      const user = guard(req, res, { write: true }); if (!user) return;
       const body = await readBody(req);
       try {
         // The admin's configured length is the real limit; jobs.enqueue is where it is actually
@@ -98,7 +107,7 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir
     },
 
     'POST /api/coach/review': async (req, res) => {
-      const user = guard(req, res); if (!user) return;
+      const user = guard(req, res, { write: true }); if (!user) return;
       const body = await readBody(req);
       try {
         const job = jobs.enqueue(user.id, {
@@ -112,7 +121,7 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir
 
     // One workout, read closely. Nothing to apply — the card is kept in the user's log.
     'POST /api/coach/debrief': async (req, res) => {
-      const user = guard(req, res); if (!user) return;
+      const user = guard(req, res, { write: true }); if (!user) return;
       const body = await readBody(req);
       try {
         const job = jobs.enqueue(user.id, { kind: 'debrief', lang: body.lang, workoutId: body.workoutId ? String(body.workoutId).slice(0, 40) : null });
@@ -123,7 +132,7 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir
     // A question in the chat. Answered in words; nothing to apply. The running session rides
     // along when there is one, since the server never holds it.
     'POST /api/coach/ask': async (req, res) => {
-      const user = guard(req, res); if (!user) return;
+      const user = guard(req, res, { write: true }); if (!user) return;
       const body = await readBody(req);
       const text = typeof body.text === 'string' ? body.text.trim() : '';
       if (!text) return json(res, 400, { error: 'a question is required', code: 'invalid' });
@@ -142,7 +151,7 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir
     // unfinished part of the session, ticked on the phone and applied there. The running session
     // rides along, as with a question; the server never holds it.
     'POST /api/coach/adapt': async (req, res) => {
-      const user = guard(req, res); if (!user) return;
+      const user = guard(req, res, { write: true }); if (!user) return;
       const body = await readBody(req);
       const today = body.today && typeof body.today === 'object' && !Array.isArray(body.today) ? body.today : null;
       const entry = Number.isInteger(body.entry) ? body.entry : -1;
@@ -170,13 +179,13 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir
       json(res, 200, computeCohort(user.id));
     },
     'POST /api/coach/cohort/share': async (req, res) => {
-      const user = guard(req, res); if (!user) return;
+      const user = guard(req, res, { write: true }); if (!user) return;
       const body = await readBody(req);
       json(res, 200, { ok: true, sharing: jobs.setShare(user.id, !!body.share) });
     },
 
     'POST /api/coach/pending/resolve': async (req, res) => {
-      const user = guard(req, res); if (!user) return;
+      const user = guard(req, res, { write: true }); if (!user) return;
       const body = await readBody(req);
       json(res, 200, jobs.resolvePending(user.id, {
         accepted: Array.isArray(body.accepted) ? body.accepted : [],
@@ -287,6 +296,10 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin, dataDir
         if (!cfgStore.PROVIDERS[target].baseUrl) return json(res, 400, { error: `${target} has a fixed endpoint` });
         const v = validateBaseUrl(body.baseUrl);
         if (!v.ok) return json(res, 400, { error: v.error });
+        if (v.value && (process.env.NODE_ENV === 'production' || process.env.COACH_STRICT_SSRF === '1')) {
+          const ssrfErr = outboundUrlError(v.value, { allowLan: process.env.COACH_ALLOW_LAN === '1' });
+          if (ssrfErr) return json(res, 400, { error: ssrfErr });
+        }
         // An empty value passes the validator on purpose: for a provider with a default it means
         // "back to the default". A provider with none (compatible) would be saved pointing at ''
         // and baseUrlFor() would hand the adapter nothing to call. The phone's CoachSetup refuses

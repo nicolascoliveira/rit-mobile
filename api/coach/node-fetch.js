@@ -12,16 +12,28 @@
 // undici's own fetch alongside its Agent, so the dispatcher option is honoured by the same
 // undici version on every Node the image or a dev box happens to run.
 import { fetch as undiciFetch, Agent } from 'undici';
+import { outboundLookup, outboundUrlError } from '../net-guard.js';
 
 const GRACE_MS = 15000;
 
 let agent = null;
+const strictSsrfActive = () => process.env.NODE_ENV === 'production' || process.env.COACH_STRICT_SSRF === '1';
+
 /** The dispatcher, built once for the job timeout in force. */
 export function dispatcherFor(timeoutMs) {
   const budget = Math.max(60000, +timeoutMs || 0) + GRACE_MS;
-  if (!agent || agent._coachBudget !== budget) {
-    agent = new Agent({ headersTimeout: budget, bodyTimeout: budget, connectTimeout: 30000 });
+  const strict = strictSsrfActive();
+  const allowLan = process.env.COACH_ALLOW_LAN === '1';
+  const key = `${budget}:${strict ? 1 : 0}:${allowLan ? 1 : 0}`;
+  if (!agent || agent._coachKey !== key) {
+    agent = new Agent({
+      headersTimeout: budget,
+      bodyTimeout: budget,
+      connectTimeout: 30000,
+      ...(strict ? { connect: { lookup: outboundLookup({ allowLan }) } } : {})
+    });
     agent._coachBudget = budget;
+    agent._coachKey = key;
   }
   return agent;
 }
@@ -29,5 +41,11 @@ export function dispatcherFor(timeoutMs) {
 /** fetch(url, init) that will wait `timeoutMs` for the provider; AbortController still wins. */
 export function fetchFor(timeoutMs) {
   const dispatcher = dispatcherFor(timeoutMs);
-  return (url, init = {}) => undiciFetch(url, { ...init, dispatcher });
+  return (url, init = {}) => {
+    if (strictSsrfActive()) {
+      const err = outboundUrlError(String(url || ''), { allowLan: process.env.COACH_ALLOW_LAN === '1' });
+      if (err) return Promise.reject(Object.assign(new Error(err), { code: 'ERR_SSRF_BLOCKED' }));
+    }
+    return undiciFetch(url, { redirect: 'error', ...init, dispatcher });
+  };
 }

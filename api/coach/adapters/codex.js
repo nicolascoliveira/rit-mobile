@@ -40,14 +40,16 @@ export default {
   },
 
   async invoke({ prompt, jobDir, env, model, timeoutMs }) {
-    const argv = argvFor(model);
-    // $CODEX_HOME itself is still set (config.jobEnv), because that is where the CLI keeps its
-    // refreshable login cache and a job whose HOME is a temp dir would otherwise find no login
-    // at all. --ignore-user-config narrows that to credentials only: the cache is read, the
-    // config file beside it is not, so an admin cannot be handed job behaviour they never saw.
-    // Sandbox mode is left at the CLI's default (read-only). The job only needs the model
-    // to write an answer to stdout, and this process is already an unprivileged user in a
-    // container -- widening it here would trade that away for nothing.
+    if (process.env.NODE_ENV === 'production' && process.env.COACH_ALLOW_CODEX_CLI !== '1') {
+      return {
+        code: 1,
+        stdout: '',
+        stderr: 'Codex CLI disabled in multi-tenant production (set COACH_ALLOW_CODEX_CLI=1 only in single-tenant isolated hosts; use HTTP API provider instead)',
+        text: ''
+      };
+    }
+    // Restringe ferramentas locais (shell/web_search) além dos flags base de argvFor
+    const argv = [...argvFor(model), '--sandbox', 'read-only', '-c', 'tools.web_search=false', '-c', 'features.shell_tool=false'];
     const r = await run(CLI, argv, { stdin: prompt, cwd: jobDir, env, timeoutMs });
     return { ...r, text: (r.stdout || '').trim() };
   }

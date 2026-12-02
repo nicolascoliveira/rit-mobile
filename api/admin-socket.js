@@ -63,13 +63,20 @@ export function startAdminSocket({ env = process.env, handle, log = console }) {
   }
   const server = net.createServer(conn => {
     let buf = '';
+    let handled = false;
     conn.setTimeout(5000, () => conn.destroy());
     conn.on('error', () => {});
     conn.on('data', async chunk => {
+      if (handled) return;
       buf += chunk;
-      if (buf.length > MAX_LINE) { conn.end(JSON.stringify({ error: 'request too long' }) + '\n'); return }
+      if (buf.length > MAX_LINE) {
+        handled = true;
+        conn.end(JSON.stringify({ error: 'request too long' }) + '\n', () => conn.destroy());
+        return;
+      }
       const nl = buf.indexOf('\n');
       if (nl < 0) return;
+      handled = true;
       let out;
       try { out = await handle(JSON.parse(buf.slice(0, nl))); }
       catch (e) { out = { error: e instanceof SyntaxError ? 'not JSON' : 'server error' }; if (!(e instanceof SyntaxError)) log.error('admin socket:', e); }
@@ -84,18 +91,52 @@ export function startAdminSocket({ env = process.env, handle, log = console }) {
   return server;
 }
 
+/** Validates socket dir and socket file ownership/permissions before client connect. */
+function assertPrivateSocket(dir, file) {
+  const dSt = fs.lstatSync(dir);
+  if (!dSt.isDirectory() || dSt.isSymbolicLink()) throw new Error(`${dir} is not a directory`);
+  if (typeof process.getuid === 'function' && dSt.uid !== process.getuid()) throw new Error(`${dir} belongs to someone else`);
+  if ((dSt.mode & 0o077) !== 0) throw new Error(`${dir} is open to others`);
+  const sSt = fs.lstatSync(file);
+  if (!sSt.isSocket() || sSt.isSymbolicLink()) throw new Error(`${file} is not a Unix socket`);
+  if (typeof process.getuid === 'function' && sSt.uid !== process.getuid()) throw new Error(`${file} belongs to someone else`);
+  if ((sSt.mode & 0o077) !== 0) throw new Error(`${file} is open to others`);
+}
+
 /** One request to the running server: resolves with its answer. For recover.js. */
 export function askAdminSocket(msg, { env = process.env, timeoutMs = 10000 } = {}) {
   return new Promise((resolve, reject) => {
-    const conn = net.createConnection(socketPath(env));
+    const dir = socketDir(env);
+    const file = socketPath(env);
+    if (process.platform !== 'win32') {
+      try {
+        assertPrivateSocket(dir, file);
+      } catch (e) {
+        return reject(e);
+      }
+    }
+    const conn = net.createConnection(file);
     let buf = '';
-    const timer = setTimeout(() => { conn.destroy(); reject(Object.assign(new Error('no answer'), { code: 'ETIMEDOUT' })) }, timeoutMs);
-    conn.on('connect', () => conn.write(JSON.stringify(msg) + '\n'));
-    conn.on('data', d => { buf += d });
-    conn.on('end', () => {
+    let settled = false;
+    const done = (err, val) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      try { resolve(JSON.parse(buf)) } catch { reject(new Error('the server sent something unexpected')) }
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const timer = setTimeout(() => { conn.destroy(); done(Object.assign(new Error('no answer'), { code: 'ETIMEDOUT' })); }, timeoutMs);
+    conn.on('connect', () => conn.write(JSON.stringify(msg) + '\n'));
+    conn.on('data', d => {
+      buf += d;
+      if (buf.length > MAX_LINE) {
+        conn.destroy();
+        done(new Error('the server response exceeded the maximum size'));
+      }
     });
-    conn.on('error', e => { clearTimeout(timer); reject(e) });
+    conn.on('end', () => {
+      try { done(null, JSON.parse(buf)); } catch { done(new Error('the server sent something unexpected')); }
+    });
+    conn.on('error', e => done(e));
   });
 }

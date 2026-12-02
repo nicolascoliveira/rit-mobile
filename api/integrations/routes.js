@@ -4,11 +4,12 @@
  * looked up in the caller's own file, so another profile's id is simply "no such connection".
  * Documented in api/openapi.yaml (tag Integrations). */
 
-export function integrationRoutes({ json, readBody, readSession, hub, audit = () => {} }) {
+export function integrationRoutes({ json, readBody, readSession, rejectIfTenantReadOnly = () => false, hub, audit = () => {} }) {
   // A refusal the hub throws ({ status, code, message }) is the caller's to read, never a 500.
-  const guard = fn => async (req, res) => {
+  const guard = (fn, { write = false } = {}) => async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
+    if (write && rejectIfTenantReadOnly(req, res, user)) return;
     try { await fn(req, res, user); }
     catch (e) {
       if (!e?.status) throw e;
@@ -29,29 +30,29 @@ export function integrationRoutes({ json, readBody, readSession, hub, audit = ()
       const out = hub.connect(user.id, provider, body);
       audit(req, 'integration.connect', { user, msg: `${provider}: ${out.connection.label}` });
       json(res, 200, out);
-    }),
+    }, { write: true }),
 
     'POST /api/integrations/update': guard(async (req, res, user) => {
       const body = await readBody(req);
       json(res, 200, hub.update(user.id, idOf(body), body));
-    }),
+    }, { write: true }),
 
     'POST /api/integrations/disconnect': guard(async (req, res, user) => {
       const body = await readBody(req);
       const gone = hub.disconnect(user.id, idOf(body));
       audit(req, 'integration.disconnect', { user, msg: `${gone.provider}: ${gone.label}` });
       json(res, 200, { ok: true });
-    }),
+    }, { write: true }),
 
     'POST /api/integrations/test': guard(async (req, res, user) => {
       const body = await readBody(req);
       json(res, 200, await hub.test(user.id, idOf(body), typeof body.type === 'string' ? body.type : null));
-    }),
+    }, { write: true }),
 
     'POST /api/integrations/retry': guard(async (req, res, user) => {
       const body = await readBody(req);
       json(res, 200, await hub.retry(user.id, idOf(body)));
-    }),
+    }, { write: true }),
 
     'GET /api/integrations/log': guard(async (req, res, user) => {
       const id = new URL(req.url, 'http://x').searchParams.get('id');
