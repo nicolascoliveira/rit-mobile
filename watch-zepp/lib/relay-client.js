@@ -1,13 +1,18 @@
 // The Side Service's view of the server (app-side/index.js), as plain functions node can test.
 
-/** What a person types as the address, as a base URL: "gym.example.com/" → "https://gym.example.com". */
+/** What a person types as the address, as a base URL: "gym.example.com/" → "https://gym.example.com".
+ *  Enforces HTTPS for remote hosts so pairing codes and ogw_* tokens never travel in cleartext. */
 export function cleanServer (v) {
   let s = typeof v === 'string' ? v.trim() : ''
   if (!s) return ''
   if (!/^https?:\/\//i.test(s)) s = 'https://' + s
   s = s.replace(/\/+$/, '')
   // Only the address part: no spaces, nothing a URL cannot hold.
-  return /^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/i.test(s) ? s : ''
+  if (!/^https?:\/\/[^\s/?#]+(\/[^\s?#]*)?$/i.test(s)) return ''
+  if (/^http:\/\//i.test(s) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(s)) {
+    return ''
+  }
+  return s
 }
 
 export const boxUrl = server => server + '/api/watch/box'

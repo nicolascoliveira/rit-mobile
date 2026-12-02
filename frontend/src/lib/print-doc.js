@@ -31,7 +31,8 @@ export const esc = str => String(str == null ? '' : str)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 // A CSS string literal: for the page-number line in @page, which is CSS, not HTML.
-const cssStr = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\n\r]/g, ' ') + '"'
+// Escapes < and > via CSS hex escapes so untrusted brandName can never break out of <style>.
+const cssStr = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/</g, '\\3c ').replace(/>/g, '\\3e ').replace(/[\n\r]/g, ' ') + '"'
 
 /**
  * Probe marks for the layout check. `m.s(id)` / `m.e(id)` open and close a block that must stay on
