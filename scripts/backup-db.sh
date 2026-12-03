@@ -107,21 +107,34 @@ SQLITE_DEST="$BACKUP_DIR/rit-db-$TIMESTAMP.sqlite"
 API_CONTAINER="$(docker ps --format '{{.Names}}' 2>/dev/null | grep -v 'evolution' | grep -E '(^|[-_])api([_-][0-9]+|$)' | head -n 1 || true)"
 
 if [ -f "$SQLITE_DB" ]; then
-    if [ -n "$API_CONTAINER" ] && [ "$DATA_DIR" = "$ROOT_DIR/data" ] && [ "$BACKUP_DIR" = "$DATA_DIR/backups/daily_archives" ]; then
-        docker exec -e "RIT_BACKUP_TS=$TIMESTAMP" "$API_CONTAINER" node --input-type=module -e "
+    if [ -n "$API_CONTAINER" ] && [ "$DATA_DIR" = "$ROOT_DIR/data" ]; then
+        CONTAINER_SNAP="/tmp/rit-db-${TIMESTAMP}-$$.sqlite"
+        set +e
+        docker exec -e "SNAP_DST=$CONTAINER_SNAP" "$API_CONTAINER" node --input-type=module -e "
             import { DatabaseSync, backup } from 'node:sqlite';
-            import { renameSync } from 'node:fs';
-            const ts = process.env.RIT_BACKUP_TS;
-            const tmp = '/data/backups/daily_archives/rit-db-' + ts + '.sqlite.tmp';
-            const dst = '/data/backups/daily_archives/rit-db-' + ts + '.sqlite';
+            import { chmodSync } from 'node:fs';
+            const dst = process.env.SNAP_DST;
             const db = new DatabaseSync('/data/rit.db');
             try {
-                await backup(db, tmp);
+                await backup(db, dst);
+                chmodSync(dst, 0o600);
             } finally {
                 db.close();
             }
-            renameSync(tmp, dst);
         "
+        SNAP_RC=$?
+        if [ "$SNAP_RC" -eq 0 ]; then
+            docker cp "${API_CONTAINER}:${CONTAINER_SNAP}" "${SQLITE_DEST}.tmp"
+            SNAP_RC=$?
+        fi
+        docker exec "$API_CONTAINER" rm -f "$CONTAINER_SNAP" >/dev/null 2>&1 || true
+        set -e
+        if [ "$SNAP_RC" -ne 0 ]; then
+            rm -f "${SQLITE_DEST}.tmp"
+            echo "[$(date +'%T')] ERRO: falha ao gerar snapshot online SQLite via container $API_CONTAINER" >&2
+            exit 1
+        fi
+        mv "${SQLITE_DEST}.tmp" "$SQLITE_DEST"
         chmod 600 "$SQLITE_DEST"
     elif command -v node >/dev/null 2>&1 && node --input-type=module -e "import 'node:sqlite'" >/dev/null 2>&1; then
         SRC_NODE_PATH="$(to_node_path "$SQLITE_DB")"

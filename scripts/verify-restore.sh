@@ -155,7 +155,8 @@ if command -v node >/dev/null 2>&1 && node --input-type=module -e "import 'node:
         }
     "
 elif [ -n "$API_CONTAINER" ]; then
-    CONTAINER_TMP="/tmp/rit-restore-verify-$$.sqlite"
+    CONTAINER_TMP="$(docker exec "$API_CONTAINER" mktemp /tmp/rit-restore-verify.XXXXXX)"
+    docker exec "$API_CONTAINER" chmod 600 "$CONTAINER_TMP"
     docker exec -i "$API_CONTAINER" sh -c "cat > '$CONTAINER_TMP'" < "$RESTORED_DB"
     set +e
     docker exec -e "CHECK_DB=$CONTAINER_TMP" "$API_CONTAINER" node --input-type=module -e "
