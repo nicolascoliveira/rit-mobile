@@ -191,11 +191,25 @@ export function formatVerificationWhatsAppMessage({
  * Envia e-mail via SMTP TLS direto (porta 465) ou STARTTLS (porta 587/25) usando `node:net` e `node:tls`
  * (compatível com OCI Email Delivery, Mailcow, Gmail App Password, Titan, Hostinger, Zoho e Amazon SES).
  */
-function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html, textBody, timeoutMs = 12000 }) {
+export function sendSmtpTlsMail({
+  host,
+  port = 465,
+  user,
+  pass,
+  from,
+  to,
+  subject,
+  html,
+  textBody,
+  timeoutMs = 12000,
+  useStartTls: useStartTlsOpt = null,
+  _connectPlain = net.connect,
+  _connectTls = tls.connect
+}) {
   return new Promise((resolve) => {
     let settled = false;
     const numericPort = Number(port) || 465;
-    const useStartTls = numericPort === 587 || numericPort === 25;
+    const useStartTls = typeof useStartTlsOpt === 'boolean' ? useStartTlsOpt : (numericPort === 587 || numericPort === 25);
     let activeSocket = null;
 
     const finish = res => {
@@ -231,7 +245,7 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
       finish({ ok: false, provider: 'smtp', error: 'Endereço de remetente ou destinatário SMTP inválido' });
       return;
     }
-    const dotStuff = s => String(s || '').replace(/\r?\n/g, '\r\n').replace(/(^|\r\n)\./g, '$1..');
+    const dotStuff = s => String(s || '').replace(/\r\n|\r|\n/g, '\r\n').replace(/(^|\n)\./g, '$1..');
 
     const handleError = err => {
       finish({ ok: false, provider: 'smtp', error: err?.message || 'Erro de conexão SMTP' });
@@ -266,7 +280,7 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
           plainSocket.removeListener('data', handleData);
           plainSocket.removeListener('error', handleError);
           buf = '';
-          const tlsSocket = tls.connect({
+          const tlsSocket = _connectTls({
             socket: plainSocket,
             servername: host,
             rejectUnauthorized: true
@@ -310,12 +324,13 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
           step = 8;
           const boundary = 'rit_mime_' + crypto.randomBytes(8).toString('hex');
           const msgId = `<${crypto.randomBytes(12).toString('hex')}@${fromDomain}>`;
+          const cleanSubj = String(subject || '').replace(/[\r\n]+/g, ' ').trim();
           const msg = [
             `From: ${fromHeader}`,
             `To: <${toAddr}>`,
             `Date: ${new Date().toUTCString()}`,
             `Message-ID: ${msgId}`,
-            `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`,
+            `Subject: =?UTF-8?B?${Buffer.from(cleanSubj, 'utf8').toString('base64')}?=`,
             `MIME-Version: 1.0`,
             `Content-Type: multipart/alternative; boundary="${boundary}"`,
             ``,
@@ -332,7 +347,7 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
             `--${boundary}--`,
             `.`
           ].join('\r\n');
-          sendLine(msg);
+          activeSocket?.write(msg + '\r\n');
         } else if (step === 8 && code === 250) {
           step = 9;
           try { sendLine('QUIT'); activeSocket?.end(); } catch { /* ignore */ }
@@ -342,8 +357,8 @@ function sendSmtpTlsMail({ host, port = 465, user, pass, from, to, subject, html
     };
 
     activeSocket = useStartTls
-      ? net.connect({ host, port: numericPort })
-      : tls.connect({ host, port: numericPort, servername: host, rejectUnauthorized: true });
+      ? _connectPlain({ host, port: numericPort })
+      : _connectTls({ host, port: numericPort, servername: host, rejectUnauthorized: true });
 
     activeSocket.on('error', handleError);
     activeSocket.on('data', handleData);

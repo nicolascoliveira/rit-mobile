@@ -5108,6 +5108,14 @@ export function createSaasRoutes({
           preferredChannel: channel
         });
 
+        if (delivery.errors?.length > 0) {
+          if (!delivery.ok) {
+            console.error('[auth.verification.send] falha na entrega OTP:', { purpose: 'reset', channel, errors: delivery.errors });
+          } else {
+            console.warn('[auth.verification.send] fallback OTP acionado:', { purpose: 'reset', channel, primaryChannel: delivery.primaryChannel, errors: delivery.errors });
+          }
+        }
+
         if (!delivery.ok && channel === 'whatsapp') {
           return json(res, 503, { error: 'WhatsApp indisponível no momento. Use o envio por e-mail.', code: 'whatsapp-unavailable' });
         }
@@ -5223,11 +5231,22 @@ export function createSaasRoutes({
           preferredChannel: channel
         });
 
+        if (delivery.errors?.length > 0) {
+          if (!delivery.ok) {
+            console.error('[auth.verification.send] falha na entrega OTP:', { purpose: 'register', channel, errors: delivery.errors });
+          } else {
+            console.warn('[auth.verification.send] fallback OTP acionado:', { purpose: 'register', channel, primaryChannel: delivery.primaryChannel, errors: delivery.errors });
+          }
+        }
+
         if (!delivery.ok && channel === 'whatsapp') {
           return json(res, 503, { error: 'WhatsApp indisponível no momento. Use o envio por e-mail.', code: 'whatsapp-unavailable' });
         }
         if (!delivery.ok && channel === 'email') {
           return json(res, 503, { error: 'Não foi possível enviar por e-mail agora. Tente receber pelo WhatsApp.', code: 'email-unavailable' });
+        }
+        if (!delivery.ok) {
+          return json(res, 503, { error: 'Não foi possível enviar o código de verificação no momento. Tente novamente em instantes.', code: 'otp-delivery-unavailable' });
         }
 
         return json(res, 200, {
@@ -5325,11 +5344,22 @@ export function createSaasRoutes({
         preferredChannel: channel
       });
 
+      if (delivery.errors?.length > 0) {
+        if (!delivery.ok) {
+          console.error('[auth.verification.send] falha na entrega OTP:', { purpose: 'login', channel, errors: delivery.errors });
+        } else {
+          console.warn('[auth.verification.send] fallback OTP acionado:', { purpose: 'login', channel, primaryChannel: delivery.primaryChannel, errors: delivery.errors });
+        }
+      }
+
       if (!delivery.ok && channel === 'whatsapp') {
         return json(res, 503, { error: 'WhatsApp indisponível no momento. Use o envio por e-mail.', code: 'whatsapp-unavailable' });
       }
       if (!delivery.ok && channel === 'email') {
         return json(res, 503, { error: 'Não foi possível enviar por e-mail agora. Tente receber pelo WhatsApp.', code: 'email-unavailable' });
+      }
+      if (!delivery.ok) {
+        return json(res, 503, { error: 'Não foi possível enviar o código de verificação no momento. Tente novamente em instantes.', code: 'otp-delivery-unavailable' });
       }
 
       return json(res, 200, {

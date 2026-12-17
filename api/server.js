@@ -1682,6 +1682,7 @@ async function handleLoginDeviceVerification(req, res, body, user, target) {
     ttlMs: OTP_TTL_MS
   });
 
+  const preferredChannel = ['whatsapp', 'email', 'auto'].includes(body.channel) ? body.channel : 'auto';
   const delivery = await dispatchDualChannelVerification({
     dataDir: DATA,
     tenant,
@@ -1691,8 +1692,21 @@ async function handleLoginDeviceVerification(req, res, body, user, target) {
     studentName: user.name || '',
     code: otpCode,
     purpose: 'login',
-    preferredChannel: ['whatsapp', 'email', 'auto'].includes(body.channel) ? body.channel : 'auto'
+    preferredChannel
   });
+
+  if (delivery.errors?.length > 0) {
+    if (!delivery.ok) {
+      console.error('[auth.verification.send] falha na entrega OTP:', { purpose: 'login', channel: preferredChannel, errors: delivery.errors });
+    } else {
+      console.warn('[auth.verification.send] fallback OTP acionado:', { purpose: 'login', channel: preferredChannel, primaryChannel: delivery.primaryChannel, errors: delivery.errors });
+    }
+  }
+
+  if (!delivery.ok) {
+    json(res, 503, { error: 'Não foi possível enviar o código de verificação no momento. Tente novamente em instantes.', code: 'otp-delivery-unavailable' });
+    return { proceed: false };
+  }
 
   json(res, 200, {
     verificationRequired: true,
