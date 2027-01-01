@@ -12,12 +12,12 @@
     "test:critical": "node --test test/business-logic-audit.test.js test/critical-flows-rspec.test.js test/dockerfile-copy.test.js test/payment-idempotency.test.js test/prescription-messaging.test.js test/race-conditions.test.js test/security-migrations.test.js test/server-saas-security.test.js test/tenant-isolation-media.test.js"
   },
   "dependencies": {
-    "@simplewebauthn/server": "^14.1.0",
-    "undici": "^8.13.1",
+    "@simplewebauthn/server": "^14.2.1",
+    "undici": "^8.14.1",
     "web-push": "^4.0.0"
   },
   "optionalDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.331"
+    "@anthropic-ai/claude-agent-sdk": "^0.3.358"
   },
   "author": "Nicolas Oliveira"
 }
